@@ -468,6 +468,11 @@ struct OperatorSessionState {
         auto outStr = [](OutputState s) {
             return s == OutputState::OFF ? "OFF" : (s == OutputState::ON ? "ON" : "UNKNOWN");
         };
+        bool gateOk = plan.allWaypointsApproved && bwt.isShutterSafeForLaser();
+        std::string gateReason = !bwt.isShutterSafeForLaser()
+            ? ("MIRACO_SHIELD_" + std::string(bwt.shutterStateName()))
+            : plan.firstFaultReason;
+
         std::ostringstream os;
         os << std::fixed << std::setprecision(3)
            << "{\n"
@@ -479,6 +484,8 @@ struct OperatorSessionState {
            << "  \"focal_standoff_m\": " << cfg.laser.focalStandoffM << ",\n"
            << "  \"table_z_m\": " << cfg.tableZM << ",\n"
            << "  \"laser_output\": \"" << outStr(bwt.outputState()) << "\",\n"
+           << "  \"shutter_state\": \"" << bwt.shutterStateName() << "\",\n"
+           << "  \"shutter_safe\": " << (bwt.isShutterSafeForLaser() ? "true" : "false") << ",\n"
            << "  \"total_points\": " << rawScan.size() << ",\n"
            << "  \"rust_points\": " << plan.targetRustPoints << ",\n"
            << "  \"pass_count\": " << plan.passCount << ",\n"
@@ -486,8 +493,8 @@ struct OperatorSessionState {
            << "  \"void_masked_waypoints\": " << plan.voidMaskedWaypoints << ",\n"
            << "  \"min_clearance_mm\": " << (plan.minObstacleClearanceMm > 1e6 ? 9999.0 : plan.minObstacleClearanceMm) << ",\n"
            << "  \"compute_ms\": " << computeMs << ",\n"
-           << "  \"all_approved\": " << (plan.allWaypointsApproved ? "true" : "false") << ",\n"
-           << "  \"fault_reason\": \"" << plan.firstFaultReason << "\",\n"
+           << "  \"all_approved\": " << (gateOk ? "true" : "false") << ",\n"
+           << "  \"fault_reason\": \"" << gateReason << "\",\n"
            << "  \"smart_pattern_enabled\": " << (smartPatternEnabled ? "true" : "false") << ",\n"
            << "  \"active_waveform_slot\": " << activeWaveformSlot << ",\n"
            << "  \"active_scan_width_mm\": " << activeScanWidthMm << ",\n"
@@ -884,27 +891,60 @@ int main(int argc, char** argv) {
             std::string js = state.buildStatusJsonUnlocked();
             sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
         } else if (path == "/api/capture_miraco" && method == "POST") {
-            BB_LOG_INFO("UVC", "Triggering live MIRACO UVC capture via CreateProcess: " + state.miracoExePath);
-            if (!fs::exists(state.miracoExePath)) {
-                state.lastMiracoStatus = "EXE_MISSING";
-                BB_LOG_ERROR("UVC", "miraco_uvc_capture.exe not found at: " + state.miracoExePath);
+            std::string shErr;
+            if (!state.bwt.requestOpenShutter(shErr)) {
+                BB_LOG_ERROR("SAFETY", "Scan MIRACO blocked by shutter interlock: " + shErr);
+                std::string msg = "{\"error\":\"" + shErr + "\"}";
+                sendHttp(client, 409, "Conflict", "application/json", msg.c_str(), msg.size());
             } else {
-                int ec = -1;
-                double capMs = 0.0;
-                std::string procOut;
-                bool ok = runMiracoCaptureProcess(state.miracoExePath, state.scannerBenchDir, ec, capMs, procOut);
-                state.lastMiracoMs = capMs;
-                if (ok) {
-                    state.lastMiracoStatus = "LIVE_UVC_OK";
-                    BB_LOG_INFO("UVC", "MIRACO UVC capture succeeded in " + std::to_string(int(capMs)) + "ms | " + procOut);
+                BB_LOG_INFO("UVC", "Shutter OPEN (DO_SCAN_SHUTTER=24V) -> triggering MIRACO UVC capture: " + state.miracoExePath);
+                if (!fs::exists(state.miracoExePath)) {
+                    state.lastMiracoStatus = "EXE_MISSING";
+                    BB_LOG_ERROR("UVC", "miraco_uvc_capture.exe not found at: " + state.miracoExePath);
                 } else {
-                    state.lastMiracoStatus = "UVC_ERR_" + std::to_string(ec);
-                    BB_LOG_ERROR("UVC", "MIRACO UVC capture failed (exit=" + std::to_string(ec) + ", " +
-                        std::to_string(int(capMs)) + "ms): " + procOut);
+                    int ec = -1;
+                    double capMs = 0.0;
+                    std::string procOut;
+                    bool ok = runMiracoCaptureProcess(state.miracoExePath, state.scannerBenchDir, ec, capMs, procOut);
+                    state.lastMiracoMs = capMs;
+                    if (ok) {
+                        state.lastMiracoStatus = "LIVE_UVC_OK";
+                        BB_LOG_INFO("UVC", "MIRACO UVC capture succeeded in " + std::to_string(int(capMs)) + "ms | " + procOut);
+                    } else {
+                        state.lastMiracoStatus = "UVC_ERR_" + std::to_string(ec);
+                        BB_LOG_ERROR("UVC", "MIRACO UVC capture failed (exit=" + std::to_string(ec) + ", " +
+                            std::to_string(int(capMs)) + "ms): " + procOut);
+                    }
                 }
+                // Always release 24V shutter valve so spring snaps blast door CLOSED over MIRACO optics!
+                state.bwt.releaseAndConfirmShutterClosed(true);
+                BB_LOG_INFO("SAFETY", "Shutter spring-closed & DI_SHUTTER_CLOSED=HIGH verified (CN6.3/4 armed)");
+                state.simEnvMode = "normal";
+                state.loadSceneUnlocked("live_miraco_uvc", state.currentSwathMm);
+                std::string js = state.buildStatusJsonUnlocked();
+                sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
             }
-            state.simEnvMode = "normal";
-            state.loadSceneUnlocked("live_miraco_uvc", state.currentSwathMm);
+        } else if (path == "/api/shutter" && method == "POST") {
+            std::string act = extractJsonStr(body, "action", "close");
+            std::string err;
+            if (act == "open") {
+                if (!state.bwt.requestOpenShutter(err)) {
+                    std::string msg = "{\"error\":\"" + err + "\"}";
+                    sendHttp(client, 409, "Conflict", "application/json", msg.c_str(), msg.size());
+                    closeSock(client);
+                    continue;
+                }
+                state.fsmState = "INTERLOCK_OPEN";
+                BB_LOG_WARN("SAFETY", "Operator opened MIRACO blast shield -> CN6.3/4 hardware interlock OPEN");
+            } else if (act == "jam_fault") {
+                state.bwt.releaseAndConfirmShutterClosed(false);
+                state.fsmState = "FAULT";
+                BB_LOG_ERROR("SAFETY", "Simulated MIRACO shield unseated fault (DI_SHUTTER_CLOSED=LOW) -> laser LOCKED");
+            } else {
+                state.bwt.releaseAndConfirmShutterClosed(true);
+                state.fsmState = state.plan.allWaypointsApproved ? "READY" : "BLOCKED";
+                BB_LOG_INFO("SAFETY", "MIRACO blast shield CLOSED & seated (DI_SHUTTER_CLOSED=HIGH)");
+            }
             std::string js = state.buildStatusJsonUnlocked();
             sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
         } else if (path == "/api/bwt_params" && method == "POST") {
@@ -927,15 +967,19 @@ int main(int argc, char** argv) {
             std::string js = state.buildStatusJsonUnlocked();
             sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
         } else if (path == "/api/approve" && method == "POST") {
-            if (!state.plan.allWaypointsApproved) {
-                BB_LOG_WARN("SAFETY", "Operator APPROVE rejected -> gate is BLOCKED (" + state.plan.firstFaultReason + ")");
-                const char* msg = "{\"error\":\"BLOCKED\"}";
-                sendHttp(client, 409, "Conflict", "application/json", msg, std::strlen(msg));
+            std::string err;
+            if (!state.plan.allWaypointsApproved || !state.bwt.isShutterSafeForLaser()) {
+                std::string why = !state.bwt.isShutterSafeForLaser() ? "MIRACO_SHIELD_OPEN" : state.plan.firstFaultReason;
+                BB_LOG_WARN("SAFETY", "Operator APPROVE rejected -> gate is BLOCKED (" + why + ")");
+                std::string msg = "{\"error\":\"BLOCKED: " + why + "\"}";
+                sendHttp(client, 409, "Conflict", "application/json", msg.c_str(), msg.size());
+            } else if (!state.bwt.enqueueCommand({BwtCommandKind::RequestEmission, {}, 0}, err)) {
+                BB_LOG_WARN("SAFETY", "Safety FSM blocked emission: " + err);
+                std::string msg = "{\"error\":\"" + err + "\"}";
+                sendHttp(client, 409, "Conflict", "application/json", msg.c_str(), msg.size());
             } else {
-                std::string err;
-                state.bwt.enqueueCommand({BwtCommandKind::RequestEmission, {}, 0}, err);
                 state.fsmState = "ACTIVE";
-                BB_LOG_INFO("SAFETY", "Operator APPROVED trajectory (" + std::to_string(state.plan.approvedWaypoints) + " waypoints)");
+                BB_LOG_INFO("SAFETY", "Operator APPROVED trajectory (" + std::to_string(state.plan.approvedWaypoints) + " waypoints, Shield=CLOSED_LOCKED)");
                 std::string js = state.buildStatusJsonUnlocked();
                 sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
             }

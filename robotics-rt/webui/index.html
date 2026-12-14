@@ -139,6 +139,7 @@
   </div>
   <div class="pills">
     <span id="pill-fsm" class="pill">READY</span>
+    <span id="pill-shutter" class="pill safe">SHIELD: CLOSED</span>
     <span id="pill-laser" class="pill">LASER: OFF</span>
     <span id="pill-gate" class="pill">--</span>
   </div>
@@ -313,6 +314,15 @@
         </div>
         <div class="btns">
           <button class="btn" onclick="saveCellConfig()">Apply &amp; Save Config</button>
+        </div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-hdr"><span class="sec-title">MIRACO BLAST SHIELD (CN6.3/4)</span></div>
+        <div class="btns">
+          <button class="btn" onclick="setShutter('close')">Close &amp; Lock</button>
+          <button class="btn" onclick="setShutter('open')">Open Visor</button>
+          <button class="btn no" style="padding:5.5px 6px;font-size:10.5px;" onclick="setShutter('jam_fault')">Sim Jam</button>
         </div>
       </div>
     </div>
@@ -642,6 +652,7 @@ let contamMask     = 7; // 1=Rust | 2=Grease | 4=Grime
 let customBoundOn  = false;
 let activeBoundZ   = -0.46;
 let showBoundBox   = true;
+let shutterClosed  = true;
 
 function rebuildGrid(zT) {
   const p = [], c = [];
@@ -690,8 +701,15 @@ function buildRobotVisuals(wp) {
   }
 
   addCylinder(P, N, C, [F[6][0],F[6][1],F[6][2]], [F[7][0],F[7][1],F[7][2]], 0.018, 0.018, darkGray, darkGray, 8);
-  addOrientedBox(P, N, C, F[7], [-0.085, -0.024, -0.022], [0.085, 0.024, 0.018], [0.16, 0.19, 0.23]);
+  addOrientedBox(P, N, C, F[7], [-0.088, -0.026, -0.024], [0.088, 0.026, 0.018], [0.16, 0.19, 0.23]);
   addOrientedBox(P, N, C, F[7], [-0.070, -0.020,  0.018], [0.070, 0.020, 0.021], [0.05, 0.75, 0.85]);
+  // Spring-return 3mm black-anodized 6061 aluminum blast visor over MIRACO lenses!
+  if (shutterClosed) {
+    addOrientedBox(P, N, C, F[7], [-0.086, -0.025, 0.021], [0.086, 0.025, 0.026], [0.11, 0.13, 0.16]);
+    addOrientedBox(P, N, C, F[7], [ 0.074, -0.026, 0.019], [0.088, 0.026, 0.027], [0.18, 0.82, 0.32]); // Seated limit switch LED
+  } else {
+    addOrientedBox(P, N, C, F[7], [-0.086, 0.026, 0.016], [0.086, 0.032, 0.052], [0.85, 0.55, 0.12]); // Visor flipped up OPEN!
+  }
 
   const FL = F[8];
   addCylinder(P, N, C, [F[6][0],F[6][1],F[6][2]], [FL[0],FL[1],FL[2]], 0.022, 0.022, darkGray, darkGray, 8);
@@ -970,7 +988,21 @@ function updateUiStatus(st) {
 
   const pf = document.getElementById('pill-fsm');
   pf.textContent = st.fsm_state;
-  pf.className = 'pill ' + (st.fsm_state === 'STOPPED' || st.fsm_state === 'BLOCKED' ? 'fault' : (st.fsm_state === 'ACTIVE' ? 'active' : 'safe'));
+  pf.className = 'pill ' + (st.fsm_state === 'STOPPED' || st.fsm_state === 'BLOCKED' || st.fsm_state === 'FAULT' || st.fsm_state === 'INTERLOCK_OPEN' ? 'fault' : (st.fsm_state === 'ACTIVE' ? 'active' : 'safe'));
+
+  shutterClosed = !!st.shutter_safe;
+  const ps = document.getElementById('pill-shutter');
+  if (st.shutter_state === 'CLOSED_LOCKED') {
+    ps.textContent = 'SHIELD: CLOSED';
+    ps.className = 'pill safe';
+  } else if (st.shutter_state === 'OPEN_SCANNING') {
+    ps.textContent = 'SHIELD: OPEN';
+    ps.className = 'pill active';
+  } else {
+    ps.textContent = 'SHIELD: FAULT';
+    ps.className = 'pill fault';
+  }
+  if (waypoints.length) buildRobotVisuals(waypoints[animIdx % waypoints.length]);
 
   const pl = document.getElementById('pill-laser');
   pl.textContent = 'LASER: ' + st.laser_output;
@@ -1128,6 +1160,7 @@ async function applyLaserParams() {
 async function sendApprove() { updateUiStatus(await (await api('/api/approve', { method: 'POST', body: '{}' })).json()); }
 async function sendDecline() { updateUiStatus(await (await api('/api/decline', { method: 'POST', body: '{}' })).json()); }
 async function sendStop()    { updateUiStatus(await (await api('/api/stop',    { method: 'POST', body: '{}' })).json()); }
+async function setShutter(action) { updateUiStatus(await (await api('/api/shutter', { method: 'POST', body: JSON.stringify({action}) })).json()); }
 
 function renderCalibOverlay(cal) {
   document.getElementById('cal-poses').textContent = `${cal.captured_poses} / 8`;

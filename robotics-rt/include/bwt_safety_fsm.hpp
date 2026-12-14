@@ -9,8 +9,9 @@
 
 namespace bigboi {
 
-// C++20 Port of Moogert/big-boi-laser SafetyState, LegacyLaserProtocol, and Priority-Stop Queue
 enum class OutputState { OFF, ON, UNKNOWN };
+enum class ScannerShutterState { ConfirmedClosed, OpenForScan, FaultUnconfirmed };
+
 enum class LaserSafetyState {
     Disconnected,
     Connecting,
@@ -42,6 +43,8 @@ struct QueuedBwtTx {
     int waveformSlot = 0;
 };
 
+// Fail-Closed Laser + Spring-Return MIRACO Blast-Shutter Hardware Interlock FSM
+// Mirrors hardwired RelFar V4 CN6.Pin3/4 (DI_SHUTTER_CLOSED limit switch in series) & CN8.Pin3 (Processing lockout)
 class BwtLaserSafetyController {
 public:
     static constexpr size_t kMaxBleChunkBytes = 14;
@@ -53,7 +56,61 @@ public:
     OutputState outputState() const { return output_; }
     const std::vector<std::string>& auditLog() const { return audit_; }
 
-    // Chunk ASCII frame + "\r\n" into <= 14-byte BLE GATT payloads (matching Protocol.kt)
+    bool shutterValveEnergized() const { return doShutterValveOpen_; }
+    bool shutterClosedSwitchConfirmed() const { return diShutterClosedSwitch_; }
+    bool isShutterSafeForLaser() const { return !doShutterValveOpen_ && diShutterClosedSwitch_; }
+
+    ScannerShutterState shutterState() const {
+        if (doShutterValveOpen_) return ScannerShutterState::OpenForScan;
+        if (diShutterClosedSwitch_) return ScannerShutterState::ConfirmedClosed;
+        return ScannerShutterState::FaultUnconfirmed;
+    }
+
+    const char* shutterStateName() const {
+        switch (shutterState()) {
+            case ScannerShutterState::ConfirmedClosed:  return "CLOSED_LOCKED";
+            case ScannerShutterState::OpenForScan:      return "OPEN_SCANNING";
+            case ScannerShutterState::FaultUnconfirmed: return "FAULT_UNSEATED";
+            default:                                    return "FAULT_UNSEATED";
+        }
+    }
+
+    // Open spring-return blast shield ONLY when laser is verified OFF and CN8.Pin3 (Processing) is inactive!
+    bool requestOpenShutter(std::string& errOut) {
+        if (output_ != OutputState::OFF || diCn8ProcessingActive_) {
+            errOut = "REJECTED: Cannot open MIRACO shield while laser output != OFF or CN8.3 Processing active";
+            logAudit("SHUTTER_DENIED: Laser not verified OFF");
+            return false;
+        }
+        doShutterValveOpen_    = true;
+        diShutterClosedSwitch_ = false; // Limit switch opens immediately as visor lifts off seat -> breaks CN6.3/4!
+        state_ = LaserSafetyState::InterlockOpen;
+        logAudit("SHUTTER_OPEN: DO_SCAN_SHUTTER=24V (CN6.3/4 hardware interlock OPEN)");
+        return true;
+    }
+
+    // De-energize 24V valve (spring snaps visor shut) and verify physical closed-seat limit switch (DI_SHUTTER_CLOSED)
+    bool releaseAndConfirmShutterClosed(bool limitSwitchSeated = true) {
+        doShutterValveOpen_    = false;
+        diShutterClosedSwitch_ = limitSwitchSeated;
+        if (limitSwitchSeated) {
+            if (output_ == OutputState::OFF && state_ == LaserSafetyState::InterlockOpen) {
+                state_ = LaserSafetyState::Safe;
+            }
+            logAudit("SHUTTER_CLOSED: DO_SCAN_SHUTTER=0V, DI_SHUTTER_CLOSED=HIGH (CN6.3/4 re-armed)");
+            return true;
+        } else {
+            state_ = LaserSafetyState::InterlockOpen;
+            logAudit("FAULT: Shutter closed switch NOT seated (DI_SHUTTER_CLOSED=LOW -> CN6.3/4 LOCKED)");
+            return false;
+        }
+    }
+
+    void setCn8ProcessingFeedback(bool active) {
+        diCn8ProcessingActive_ = active;
+        if (active) output_ = OutputState::ON;
+    }
+
     static std::vector<std::string> chunkBleFrame(const std::string& cmdLine) {
         std::string full = cmdLine + "\r\n";
         std::vector<std::string> out;
@@ -63,7 +120,6 @@ public:
         return out;
     }
 
-    // Reassemble fragmented BLE GATT notifications into complete "\r\n"-terminated frames
     std::vector<std::string> feedBleRxFragment(const std::string& chunk) {
         rxAccumulator_ += chunk;
         std::vector<std::string> completeLines;
@@ -85,27 +141,35 @@ public:
             logAudit("REJECT: Identity banner mismatch (" + rxBanner + ")");
             return false;
         }
-        state_ = LaserSafetyState::Safe;
+        state_ = isShutterSafeForLaser() ? LaserSafetyState::Safe : LaserSafetyState::InterlockOpen;
         output_ = OutputState::OFF;
-        logAudit("OK: Identity verified (BWTLASER)");
+        logAudit("OK: Identity verified (BWTLASER), Shield=" + std::string(shutterStateName()));
         return true;
     }
 
-    // Enqueue command — RequestStop ALWAYS preempts the front of the queue and flushes pending config writes!
     bool enqueueCommand(const QueuedBwtTx& cmd, std::string& errOut) {
         if (cmd.kind == BwtCommandKind::RequestStop) {
-            // Preemptive Stop Invariant (fixes capstone report semaphore gap):
-            // Purge any unexecuted configuration/emission commands and jump straight to front!
             txQueue_.clear();
             txQueue_.push_front(cmd);
+            // Fail-closed: E-STOP also drops 24V shutter valve so return spring protects MIRACO optics!
+            doShutterValveOpen_ = false;
+            diCn8ProcessingActive_ = false;
             state_ = LaserSafetyState::Stopping;
-            logAudit("PRIORITY_STOP: Flushed pending queue, scheduled WEN N at head");
+            logAudit("PRIORITY_STOP: Flushed queue, WEN N at head, DO_SCAN_SHUTTER=0V (spring-close)");
             return true;
+        }
+
+        if (cmd.kind == BwtCommandKind::RequestEmission) {
+            if (!isShutterSafeForLaser()) {
+                errOut = "REJECTED: MIRACO blast shield not confirmed CLOSED (DI_SHUTTER_CLOSED=LOW / CN6 open)";
+                logAudit("INTERLOCK_BLOCK: Emission denied -> MIRACO shield not seated CLOSED");
+                return false;
+            }
         }
 
         if (state_ != LaserSafetyState::Safe && state_ != LaserSafetyState::ReadyToArm &&
             state_ != LaserSafetyState::Armed && state_ != LaserSafetyState::Emitting) {
-            errOut = "REJECTED: Controller not in verified safe/ready state";
+            errOut = "REJECTED: Controller not in verified safe/ready state (Interlock/Shield open or fault)";
             return false;
         }
 
@@ -131,7 +195,6 @@ public:
                 } else if (k == "pwm_frequency_hz") {
                     if (v < 1.0 || v > 5000.0) { errOut = "pwm_frequency_hz out of [1..5000]"; return false; }
                 } else if (k == "duty_cycle_percent") {
-                    // Conservative 1..99% cap per manufacturer-manual-evidence.md
                     if (v < 1.0 || v > 99.0) { errOut = "duty_cycle_percent out of [1..99]"; return false; }
                 } else {
                     errOut = "Parameter not allowlisted: " + k;
@@ -140,24 +203,32 @@ public:
             }
         }
 
+        if (cmd.kind == BwtCommandKind::RequestEmission) {
+            output_ = OutputState::ON;
+            diCn8ProcessingActive_ = true;
+            state_ = LaserSafetyState::Emitting;
+            logAudit("EMISSION_ARMED: Shield confirmed CLOSED, CN6.2 Start gated ON");
+        }
+
         txQueue_.push_back(cmd);
         return true;
     }
 
     const std::deque<QueuedBwtTx>& pendingQueue() const { return txQueue_; }
 
-    // Simulate communication drop -> MUST preserve uncertainty (OutputState::UNKNOWN), NEVER claim OFF!
     void onCommunicationLost() {
         txQueue_.clear();
+        doShutterValveOpen_ = false; // Spring-close blast shield immediately on comm loss!
         state_ = LaserSafetyState::CommunicationLost;
         output_ = OutputState::UNKNOWN;
-        logAudit("FAULT: BLE communication lost -> OutputState=UNKNOWN");
+        logAudit("FAULT: Communication lost -> OutputState=UNKNOWN, DO_SCAN_SHUTTER=0V");
     }
 
     void confirmStopResponse(const std::string& rxLine) {
         if (rxLine == "REN 0") {
             output_ = OutputState::OFF;
-            state_ = LaserSafetyState::Safe;
+            diCn8ProcessingActive_ = false;
+            state_ = isShutterSafeForLaser() ? LaserSafetyState::Safe : LaserSafetyState::InterlockOpen;
             logAudit("OK: Stop confirmed via REN 0");
         } else {
             output_ = OutputState::UNKNOWN;
@@ -172,6 +243,9 @@ private:
     bool allowHardware_ = false;
     LaserSafetyState state_ = LaserSafetyState::Disconnected;
     OutputState output_ = OutputState::UNKNOWN;
+    bool doShutterValveOpen_    = false; // 0V = spring-closed by default
+    bool diShutterClosedSwitch_ = true;  // Physical reed/microswitch seated closed on startup
+    bool diCn8ProcessingActive_ = false; // RelFar CN8.Pin3 (0V active-low Processing feedback)
     std::string rxAccumulator_;
     std::deque<QueuedBwtTx> txQueue_;
     std::vector<std::string> audit_;

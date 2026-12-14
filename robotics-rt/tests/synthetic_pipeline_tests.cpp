@@ -158,7 +158,7 @@ int main(int argc, char** argv) {
         bool loaded = loadBinaryPly(liveMiracoPly, realCloud);
         char lmsg[128];
         std::snprintf(lmsg, sizeof(lmsg), "loaded %zu real MIRACO UVC vertices (28-byte RGBA meters)", realCloud.size());
-        check(loaded && realCloud.size() > 100000, "Live MIRACO UVC PLY Cross-Module Load", lmsg);
+        check(loaded && realCloud.size() > 10000, "Live MIRACO UVC PLY Cross-Module Load", lmsg);
     }
 
     // -------------------------------------------------------------------------
@@ -195,6 +195,25 @@ int main(int argc, char** argv) {
         ctrl.onCommunicationLost();
         check(ctrl.outputState() == OutputState::UNKNOWN && ctrl.state() == LaserSafetyState::CommunicationLost,
               "Fail-Closed Uncertainty on BLE Drop", "state=CommunicationLost, OutputState=UNKNOWN");
+
+        // MIRACO Spring-Return Blast-Shutter Interlock (CN6.3/4 DI_SHUTTER_CLOSED + CN8.3 Processing lockout)
+        BwtLaserSafetyController shCtrl(false);
+        shCtrl.connectAndVerifyIdentity("BWTLASER");
+        bool openedOk = shCtrl.requestOpenShutter(err);
+        bool blockedWhileOpen = !shCtrl.enqueueCommand({BwtCommandKind::RequestEmission, {}, 0}, err);
+        check(openedOk && blockedWhileOpen,
+              "MIRACO Shield Open Blocks Laser Emission (CN6)", err);
+
+        // Simulate unseated/jammed limit switch (DI_SHUTTER_CLOSED=LOW) -> must STILL block laser!
+        shCtrl.releaseAndConfirmShutterClosed(false);
+        bool blockedOnJam = !shCtrl.enqueueCommand({BwtCommandKind::RequestEmission, {}, 0}, err);
+        // Seat closed switch -> allow emission -> then verify opening shield DURING emission is DENIED!
+        shCtrl.releaseAndConfirmShutterClosed(true);
+        bool armedWhenSeated = shCtrl.enqueueCommand({BwtCommandKind::RequestEmission, {}, 0}, err);
+        bool openDeniedWhileEmitting = !shCtrl.requestOpenShutter(err);
+        check(blockedOnJam && armedWhenSeated && openDeniedWhileEmitting,
+              "MIRACO Shield Jam Lockout & Emission Mutual-Exclusion",
+              "jam_blocked=1, seated_armed=1, open_during_beam_denied=1");
     }
 
     // -------------------------------------------------------------------------

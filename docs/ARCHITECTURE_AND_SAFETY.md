@@ -62,3 +62,25 @@ LaserBot strictly separates the stack into two planes:
   * At `0.800 m` standoff, a `45°` bevel facing the base backs the wrist off by `0.800 × cos(45°) = 0.566 m`. Fixturing beveled parts `~20–25 cm` off the `Y = 0` centerline (e.g. `Y ≈ -0.22 m`) completely clears the overhead J1 cylinder across all focal lengths (`0.60–1.00 m`).
 * **Workstation SIMD Compatibility (`HP Z820`):**
   * Dual `Intel Xeon E5-2670 v1` (Sandy Bridge-EP) CPUs support `AVX` and `SSE4.2` **only** (no `AVX2` or `FMA`). `CMakeLists.txt` and build scripts enforce `/arch:AVX` (MSVC) and `-march=sandybridge` (GCC/Clang) to prevent illegal-instruction (`SIGILL`) faults.
+
+---
+
+## 5. Spring-Return MIRACO Blast-Shutter Interlock (`CN6.3/4` + `CN8.3`)
+
+* **Normally-Closed Actuator (`DO_SCAN_SHUTTER`):** A cushioned spring-return mini pneumatic cylinder (`0.5–0.8 MPa`, teed from the RelFar air line) or spring-loaded rotary visor holds a `3 mm` matte-black anodized aluminum blast door **CLOSED** at `0V` (including E-Stop or power loss) and opens **only** during the `~0.5 s` UVC scan window.
+* **Hardwired Closed-Seat Limit Switch (`DI_SHUTTER_CLOSED`):** Wired **in series** with RelFar `CN6 Pin 3/4` (`Injector/Interlock`), physically preventing `2000W` emission unless the visor is 100% seated over the MIRACO lenses.
+* **Mutual-Exclusion Relay (`CN8.Pin3`):** `CN8 Pin 3` (`Processing == 0V`) blocks 24V power to the shutter solenoid hardware coil—and `BwtLaserSafetyController::requestOpenShutter()` enforces the identical mutual exclusion in software.
+
+---
+
+## 6. Mobile Tracked Base + `360°` LiDAR Laser Safety (`ANSI Z136.1` / `IEC 60825-1` / `ISO 13849`)
+
+1. **Navigation LiDAR Eye Safety (`Livox Mid-360`):**
+   * The `905 nm` navigation LiDAR itself is **IEC 60825-1 Class 1 Eye-Safe** (safe around bare eyes).
+2. **Protecting the LiDAR Sensor From `1070 nm` (`2000W`) Scatter:**
+   * Mount the `360°` LiDAR on a rear mast with a **solid sheet-metal shadow baffle** blocking direct line-of-sight to the active laser spot (or add a `1064–1080 nm OD6` notch window) so specular `1070 nm` glints cannot saturate or damage its `905 nm` SPAD array.
+3. **Class-4 (`2000W`) Human & Facility Safety — Navigation LiDAR ≠ Safety Scanner:**
+   * A `$750` `Livox Mid-360` is **not** `SIL 2 / PLd` (`IEC 61496-3`) safety-rated, and a `2000W` `1070 nm` beam has a **Nominal Hazard Zone (`NHZ`) of `30–100+ m` line-of-sight**—far beyond any `3–5 m` proximity stop!
+   * **Required Mobile Cell Controls:**
+     * Operate inside a **modular / roll-around Class-4 Laser Curtain Bay** (`IEC 60825-4` rated blackout curtains) with a dual-channel door interlock wired into `CN6 Pin 3/4`, warning beacon (`CN8`), and **`OD7+ @ 1060–1080 nm`** laser safety eyewear inside the curtain perimeter.
+     * Pair the navigation LiDAR (`FAST-LIO2` SLAM) with a **SIL 2 / PLd Safety Laser Scanner** (e.g. `SICK nanoScan3` / `Keyence SZ-V` dual-OSSD outputs wired directly into UR Safeguard Stop + RelFar `CN6 Pin 3/4`) for certified human-intrusion E-Stop inside the work zone.
