@@ -1,0 +1,112 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="bigboi_laser_workcell">
+  <!--
+    Vendor-Agnostic Workcell Xacro (Swap UR5e / UR12e / UR20 or drop in FANUC/KUKA/ABB macro)
+    Usage:
+      xacro bigboi_workcell.urdf.xacro ur_type:=ur12e focus_standoff:=0.800
+  -->
+  <xacro:arg name="ur_type" default="ur10e"/> <!-- ur10e shares exact 1300mm DH kinematics with ur12e -->
+  <xacro:arg name="table_z" default="-0.55"/>
+  <xacro:arg name="focus_standoff" default="0.800"/> <!-- RelFar FWH20-DC30A-V4-T F800mm lens -->
+
+  <!-- Official Universal Robots URDF Macro (from ros-jazzy-ur-description) -->
+  <xacro:include filename="$(find ur_description)/urdf/ur_macro.xacro"/>
+
+  <link name="world"/>
+
+  <!-- Worktable Collision Plane & Pedestal -->
+  <link name="worktable">
+    <visual>
+      <origin xyz="0.65 0 $(arg table_z)" rpy="0 0 0"/>
+      <geometry><box size="1.50 1.50 0.02"/></geometry>
+      <material name="table_steel"><color rgba="0.28 0.31 0.35 1.0"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0.65 0 $(arg table_z)" rpy="0 0 0"/>
+      <geometry><box size="1.50 1.50 0.02"/></geometry>
+    </collision>
+  </link>
+  <joint name="world_to_table" type="fixed">
+    <parent link="world"/>
+    <child link="worktable"/>
+  </joint>
+
+  <link name="robot_pedestal">
+    <visual>
+      <origin xyz="0 0 ${$(arg table_z) * 0.5}" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.115" length="${-$(arg table_z)}"/></geometry>
+      <material name="pedestal_dark"><color rgba="0.20 0.23 0.27 1.0"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${$(arg table_z) * 0.5}" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.120" length="${-$(arg table_z)}"/></geometry>
+    </collision>
+  </link>
+  <joint name="world_to_pedestal" type="fixed">
+    <parent link="world"/>
+    <child link="robot_pedestal"/>
+  </joint>
+
+  <!-- Instantiate Manufacturer Robot Arm at (0,0,0) atop Pedestal -->
+  <xacro:ur_robot
+    name="arm"
+    tf_prefix=""
+    parent="world"
+    joint_limits_parameters_file="$(find ur_description)/config/$(arg ur_type)/joint_limits.yaml"
+    kinematics_parameters_file="$(find ur_description)/config/$(arg ur_type)/default_kinematics.yaml"
+    physical_parameters_file="$(find ur_description)/config/$(arg ur_type)/physical_parameters.yaml"
+    visual_parameters_file="$(find ur_description)/config/$(arg ur_type)/visual_parameters.yaml">
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </xacro:ur_robot>
+
+  <!-- Eye-in-Hand Revopoint MIRACO Scanner Frame & Collision Volume -->
+  <link name="miraco_optical_frame">
+    <visual>
+      <origin xyz="0 0 -0.01" rpy="0 0 0"/>
+      <geometry><box size="0.170 0.050 0.045"/></geometry>
+      <material name="miraco_body"><color rgba="0.14 0.17 0.21 1.0"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 -0.01" rpy="0 0 0"/>
+      <geometry><box size="0.185 0.065 0.060"/></geometry>
+    </collision>
+  </link>
+  <joint name="flange_to_miraco" type="fixed">
+    <parent link="tool0"/>
+    <child link="miraco_optical_frame"/>
+    <!-- Populated from calibrated_transforms.T_flange_scanner in cell_config.json -->
+    <origin xyz="0.065 -0.085 0.042" rpy="0.14 -0.21 0.05"/>
+  </joint>
+
+  <!-- RelFar FWH20-DC30A-V4-T Double-Pendulum Cleaning Head (0.96 kg, QBH + Water/Air Umbilical Keep-Out) -->
+  <link name="relfar_fwh20_aperture">
+    <inertial>
+      <mass value="0.96"/>
+      <origin xyz="0 -0.02 -0.05"/>
+      <inertia ixx="0.004" ixy="0" ixz="0" iyy="0.004" iyz="0" izz="0.002"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 -0.015 -0.065" rpy="0 0 0"/>
+      <geometry><box size="0.072 0.115 0.210"/></geometry>
+      <material name="relfar_green"><color rgba="0.18 0.70 0.20 1.0"/></material>
+    </visual>
+    <!-- Padded collision box includes 180mm horizontal QBH fiber + 6mm water/air bend-radius boot -->
+    <collision>
+      <origin xyz="0 -0.020 -0.095" rpy="0 0 0"/>
+      <geometry><box size="0.110 0.150 0.340"/></geometry>
+    </collision>
+  </link>
+  <joint name="flange_to_relfar" type="fixed">
+    <parent link="tool0"/>
+    <child link="relfar_fwh20_aperture"/>
+    <origin xyz="0.000 0.075 0.110" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Optical Focal TCP (F800mm = +0.800 m along Laser +Z) -->
+  <link name="laser_focal_tcp"/>
+  <joint name="aperture_to_focal_tcp" type="fixed">
+    <parent link="relfar_fwh20_aperture"/>
+    <child link="laser_focal_tcp"/>
+    <origin xyz="0 0 $(arg focus_standoff)" rpy="0 0 0"/>
+  </joint>
+</robot>

@@ -1,0 +1,89 @@
+{
+  "device": {
+    "model": "Revopoint MIRACO (0M1)",
+    "serial": "A23B12265D6I01M27",
+    "firmware": "v2.3.103.20231212",
+    "algorithm": "v301.2.15.1204",
+    "usb_pc_mode_vid_pid": "2207:0005",
+    "usb_adb_mode_vid_pid": "2207:0006",
+    "uvc_depth_mode": {
+      "media_type_index": 6,
+      "fourcc": "Y16 ",
+      "frame_width": 800,
+      "frame_height": 1200,
+      "fps": 30.0,
+      "payload_bytes": 1920000,
+      "layout": "First 960,000 bytes = 800x600 uint16 Z16 metric depth (0.1 mm/unit, 0 = invalid); next 480,000 bytes = 800x600 uint8 Left IR; last 480,000 bytes = 800x600 uint8 Right IR"
+    },
+    "uvc_rgb_mode": {
+      "media_type_index": 0,
+      "fourcc": "NV12",
+      "frame_width": 2000,
+      "frame_height": 1500,
+      "fps": 30.0,
+      "payload_bytes": 4500000
+    }
+  },
+  "far_mode_calibration": {
+    "source_subproject": "01022024071204",
+    "depth_scale_mm_per_unit": 0.1,
+    "recommended_range_mm": [300.0, 800.0],
+    "depth_intrinsics_800x600": {
+      "width": 800,
+      "height": 600,
+      "fx": 746.450,
+      "fy": 746.450,
+      "cx": 297.959,
+      "cy": 329.988
+    },
+    "rgb_intrinsics_800x600_base": {
+      "width": 800,
+      "height": 600,
+      "fx": 603.009,
+      "fy": 603.446,
+      "cx": 397.443,
+      "cy": 293.399
+    },
+    "depth_to_rgb_extrinsics": {
+      "rotation_row_major": [
+        0.9933, -0.0022, -0.1154,
+        0.0030,  1.0000,  0.0074,
+        0.1154, -0.0077,  0.9933
+      ],
+      "translation_mm": [-19.207, -0.168, -4.848]
+    }
+  },
+  "near_mode_calibration": {
+    "source_subproject": "01032024211911",
+    "depth_scale_mm_per_unit": 0.1,
+    "recommended_range_mm": [120.0, 300.0],
+    "depth_intrinsics_800x600": {
+      "width": 800,
+      "height": 600,
+      "fx": 1147.035,
+      "fy": 1147.035,
+      "cx": 185.689,
+      "cy": 342.142
+    },
+    "rgb_intrinsics_800x600_base": {
+      "width": 800,
+      "height": 600,
+      "fx": 615.420,
+      "fy": 616.942,
+      "cx": 401.618,
+      "cy": 297.988
+    },
+    "depth_to_rgb_extrinsics": {
+      "rotation_row_major": [
+        0.9921, -0.0006, -0.1254,
+        0.0017,  1.0000,  0.0086,
+        0.1254, -0.0088,  0.9921
+      ],
+      "translation_mm": [19.543, 0.046, 2.819]
+    }
+  },
+  "ply_conventions": {
+    "revoscan_export_frame": "Right-handed OpenGL camera frame (X right, Y up, -Z forward into scene), units = millimeters (mm), 28-byte vertex stride (float x,y,z,nx,ny,nz + uchar r,g,b,a)",
+    "uvc_optical_frame": "Right-handed OpenCV optical frame (X right, Y down, +Z forward into scene), exported in meters (m) for direct UR12e Eye-in-Hand consumption"
+  }
+}

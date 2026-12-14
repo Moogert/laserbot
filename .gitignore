@@ -1,0 +1,38 @@
+# Compiled C/C++ & MSVC / CMake artifacts
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.so
+*.a
+*.o
+build/
+cmake-build-*/
+out/
+
+# Generated synthetic & live point cloud / image dumps
+robotics-rt/test_data/
+scanner-bench/*.ply
+scanner-bench/*.ppm
+scanner-bench/miraco_telemetry.json
+scanner-bench/include/
+*.ply
+*.ppm
+
+# Runtime debug & audit logs
+robotics-rt/logs/
+*.log
+*.log.*
+
+# OS / IDE / Python / ROS 2 workspace artifacts
+.vs/
+.vscode/
+__pycache__/
+*.pyc
+install/
+log/
+.DS_Store
+Thumbs.db

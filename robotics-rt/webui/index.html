@@ -1,0 +1,1177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>BIG-BOI // HMI</title>
+<style>
+  :root {
+    --bg: #0b0e14; --panel: #131820; --border: #262e3a;
+    --text: #e6edf3; --muted: #7d8590; --accent: #2f81f7;
+    --ok: #238636; --ok-hi: #3fb950; --warn: #d29922; --danger: #da3633; --danger-hi: #ff4d4f;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, Segoe UI, monospace; }
+  body { background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+  #topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 5px 14px; background: #191013; border-bottom: 2px solid var(--danger); height: 44px;
+  }
+  #stop-btn {
+    background: var(--danger); color: #fff; border: 2px solid #ff7b72;
+    font-size: 13px; font-weight: 800; letter-spacing: 1px;
+    padding: 5px 20px; border-radius: 5px; cursor: pointer;
+  }
+  #stop-btn:hover { background: var(--danger-hi); }
+  .pills { display: flex; gap: 7px; align-items: center; font-size: 11px; }
+  .pill { padding: 3px 8px; border-radius: 4px; background: var(--panel); border: 1px solid var(--border); font-weight: 700; }
+  .pill.safe { border-color: var(--ok-hi); color: var(--ok-hi); }
+  .pill.fault { border-color: var(--danger-hi); color: var(--danger-hi); background: rgba(218,54,51,0.16); }
+  .pill.active { border-color: var(--warn); color: #ffc107; background: rgba(210,153,34,0.18); }
+
+  #workspace { flex: 1; display: grid; grid-template-columns: 286px 1fr 266px; min-height: 0; }
+  .pane { background: var(--panel); border-right: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 7px; overflow-y: auto; }
+  .pane.right { border-right: none; border-left: 1px solid var(--border); }
+
+  .tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; background: var(--bg); padding: 3px; border-radius: 6px; border: 1px solid var(--border); }
+  .tab { padding: 5px 0; text-align: center; font-size: 11px; font-weight: 700; cursor: pointer; border-radius: 4px; color: var(--muted); border: none; background: transparent; }
+  .tab.active { background: #212834; color: var(--text); }
+  .tab-body { display: none; flex-direction: column; gap: 7px; }
+  .tab-body.active { display: flex; }
+
+  .sec { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 7px 8px; }
+  .sec-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  .sec-title { font-size: 10px; font-weight: 700; color: var(--muted); letter-spacing: 0.7px; }
+  .mini-tog {
+    font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 4px; cursor: pointer;
+    background: #172130; border: 1px solid var(--border); color: var(--muted);
+  }
+  .mini-tog.on { border-color: var(--accent); color: #79c0ff; background: rgba(47,129,247,0.16); }
+  .smart-note {
+    font-size: 10px; color: #79c0ff; background: #0e1724; border: 1px solid #1f3352;
+    padding: 3px 6px; border-radius: 4px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  .chips { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; margin-bottom: 4px; }
+  .chip {
+    padding: 4px 4px; font-size: 10.5px; font-weight: 700; border-radius: 4px; cursor: pointer;
+    border: 1px solid var(--border); background: #121720; color: var(--muted); text-align: center;
+  }
+  .chip.rust.on   { border-color: #ff5c39; color: #ff8b70; background: rgba(255,66,31,0.16); }
+  .chip.grease.on { border-color: #f0b429; color: #ffd369; background: rgba(240,180,41,0.16); }
+  .chip.grime.on  { border-color: #3fb950; color: #7ee787; background: rgba(63,185,80,0.16); }
+
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  .row4 { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 4px; }
+  label { display: block; font-size: 10px; color: var(--muted); margin: 3px 0 1px; }
+  select, input[type="number"], input[type="range"] {
+    width: 100%; background: #080b10; color: var(--text); border: 1px solid var(--border);
+    border-radius: 4px; padding: 3.5px 5px; font-size: 11px;
+  }
+  input[type="range"] { padding: 0; height: 16px; }
+  .btns { display: flex; gap: 5px; margin-top: 5px; }
+  button.btn {
+    flex: 1; padding: 5.5px 7px; border-radius: 5px; border: 1px solid var(--border);
+    background: #1f2631; color: var(--text); font-weight: 700; font-size: 11px; cursor: pointer;
+  }
+  button.btn:hover:not(:disabled) { background: #2c3544; }
+  button.btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  button.btn.ok { background: var(--ok); border-color: var(--ok-hi); color: #fff; padding: 8.5px; font-size: 12px; }
+  button.btn.no { background: #361b1d; border-color: var(--danger); color: #ffa198; padding: 8.5px; font-size: 12px; }
+
+  .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  .kpi { background: #0e131a; padding: 5px 6px; border-radius: 4px; border: 1px solid #1f2632; }
+  .kpi .k { font-size: 9.5px; color: var(--muted); }
+  .kpi .v { font-size: 12px; font-weight: 700; margin-top: 1px; }
+
+  #view-wrap { position: relative; background: #06080c; overflow: hidden; display: flex; flex-direction: column; }
+  #glcanvas { flex: 1; width: 100%; min-height: 0; display: block; cursor: grab; }
+  #glcanvas:active { cursor: grabbing; }
+  #hud-badge {
+    position: absolute; top: 9px; left: 10px; pointer-events: none;
+    background: rgba(13,17,23,0.84); border: 1px solid var(--border);
+    padding: 4px 9px; border-radius: 4px; font-size: 11px; color: var(--muted);
+  }
+  #legend-badge {
+    position: absolute; top: 9px; right: 10px; pointer-events: none;
+    background: rgba(13,17,23,0.84); border: 1px solid var(--border);
+    padding: 4px 8px; border-radius: 4px; font-size: 10px; display: flex; gap: 8px;
+  }
+  .lg-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 3px; vertical-align: middle; }
+  #err-banner {
+    position: absolute; top: 38px; right: 10px; display: none;
+    background: rgba(218,54,51,0.92); color: #fff; font-size: 11px; font-weight: 700;
+    padding: 4px 10px; border-radius: 4px; border: 1px solid #ff7b72;
+  }
+  #toolbar { position: absolute; bottom: 10px; left: 10px; display: flex; gap: 6px; z-index: 4; }
+  #toolbar button {
+    padding: 4px 9px; font-size: 11px; font-weight: 600; background: rgba(19,24,32,0.92);
+    color: var(--text); border: 1px solid var(--border); border-radius: 4px; cursor: pointer;
+  }
+  #toolbar button.on { border-color: var(--accent); color: #79c0ff; }
+
+  #dbg-drawer {
+    display: none; height: 150px; background: #070a0f; border-top: 1px solid var(--border);
+    flex-direction: column; padding: 6px 10px 38px 10px; font-family: ui-monospace, Consolas, monospace;
+  }
+  #dbg-drawer.open { display: flex; }
+  #dbg-hdr { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-bottom: 4px; }
+  #dbg-lines { flex: 1; overflow-y: auto; font-size: 10px; line-height: 1.36; color: #9ecbff; }
+  .dl-ERROR { color: #ff7b72; font-weight: 700; }
+  .dl-WARN  { color: #f2cc60; }
+  .dl-INFO  { color: #79c0ff; }
+  .dl-DEBUG { color: #8b949e; }
+
+  #audit {
+    font-family: ui-monospace, Consolas, monospace; font-size: 10px;
+    background: #06080c; border: 1px solid var(--border); border-radius: 4px;
+    padding: 6px; flex: 1; min-height: 110px; overflow-y: auto; line-height: 1.36; color: #8cb4ff;
+  }
+</style>
+</head>
+<body>
+
+<div id="topbar">
+  <div style="display:flex;align-items:center;gap:9px;">
+    <button id="stop-btn" onclick="sendStop()">E-STOP</button>
+    <span class="pill" id="badge-robot">UR12E</span>
+    <span class="pill" id="badge-head">FWH20 (0.80m)</span>
+    <span class="pill safe" id="badge-vision">ACTIVE_IR_RGBD</span>
+  </div>
+  <div class="pills">
+    <span id="pill-fsm" class="pill">READY</span>
+    <span id="pill-laser" class="pill">LASER: OFF</span>
+    <span id="pill-gate" class="pill">--</span>
+  </div>
+</div>
+
+<div id="workspace">
+  <!-- Left Sidebar: [RUN | CALIB | CONFIG] -->
+  <div class="pane">
+    <div class="tabs">
+      <button class="tab active" onclick="switchTab('run', this)">RUN</button>
+      <button class="tab" onclick="switchTab('calib', this)">CALIB</button>
+      <button class="tab" onclick="switchTab('cfg', this)">CONFIG</button>
+    </div>
+
+    <!-- TAB 1: RUN -->
+    <div id="tab-run" class="tab-body active">
+      <div class="sec">
+        <div class="sec-hdr">
+          <span class="sec-title">SCAN &amp; VISION</span>
+          <span id="miraco-pill" style="font-size:9.5px;color:var(--muted);">UVC Ready</span>
+        </div>
+        <select id="scene-select" onchange="onTargetChanged()">
+          <option value="06_grease_grime_housing">06_housing (Rust+Grease+Grime)</option>
+          <option value="02_stepped_bracket">02_bracket (Bevel + Holes)</option>
+          <option value="03_curved_panel">03_curved_panel (Dome)</option>
+          <option value="01_flat_coupon">01_flat_coupon (Plate)</option>
+          <option value="04a_pocket_safe">04a_pocket_safe (Strip)</option>
+          <option value="04b_collision_trap">04b_collision_trap (Trap)</option>
+          <option value="live_miraco_uvc">MIRACO Live Cloud</option>
+        </select>
+
+        <div class="row2">
+          <div>
+            <label>Domain</label>
+            <select id="inp-domain" onchange="loadScene()">
+              <option value="0">Auto (Adaptive)</option>
+              <option value="1">Active IR + RGB</option>
+              <option value="2">Mixed (Sparse-Z+RGB)</option>
+              <option value="3">RGB Prior (Sun)</option>
+              <option value="4">Low-Light (850nm IR)</option>
+            </select>
+          </div>
+          <div>
+            <label>Env / View</label>
+            <div class="row2" style="gap:3px;">
+              <select id="inp-env" onchange="loadScene()" title="Lighting Environment">
+                <option value="normal">Normal</option>
+                <option value="daylight_washout">Sun</option>
+                <option value="low_light">Dark</option>
+              </select>
+              <select id="color-mode" onchange="rebuildCloudColors()" title="Point Cloud Coloring">
+                <option value="mask">Mask</option>
+                <option value="rgb">RGB</option>
+                <option value="ir">IR</option>
+                <option value="normal">Norm</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="btns">
+          <button class="btn" onclick="loadScene()">Replan</button>
+          <button class="btn" id="btn-scan-miraco" onclick="captureMiraco()">Scan MIRACO</button>
+        </div>
+      </div>
+
+      <!-- CONTAMINANT TARGETING + THRESHOLD + BUFFER + MODDABLE BOUNDARY -->
+      <div class="sec">
+        <div class="sec-hdr">
+          <span class="sec-title">CONTAMINANTS &amp; BOUNDARY</span>
+          <button class="mini-tog" id="btn-bound-fit" onclick="resetBoundaryAuto()" title="Auto-fit boundary around detected region">Fit Box</button>
+        </div>
+        <div class="chips">
+          <button id="chip-rust"   class="chip rust on"   onclick="toggleContam(1)">Rust</button>
+          <button id="chip-grease" class="chip grease on" onclick="toggleContam(2)">Grease</button>
+          <button id="chip-grime"  class="chip grime on"  onclick="toggleContam(4)">Grime</button>
+        </div>
+        <div class="row2">
+          <div>
+            <label>Thresh: <span id="lbl-thresh">45</span>%</label>
+            <input type="range" id="inp-thresh" min="10" max="85" step="5" value="45"
+                   oninput="document.getElementById('lbl-thresh').textContent=this.value"
+                   onchange="loadScene()">
+          </div>
+          <div>
+            <label>Buffer: <span id="lbl-buf">+8</span> mm</label>
+            <input type="range" id="inp-buf" min="-10" max="25" step="2" value="8"
+                   oninput="document.getElementById('lbl-buf').textContent=(this.value>0?'+':'')+this.value"
+                   onchange="loadScene()">
+          </div>
+        </div>
+        <label title="Hold Shift + Left-Drag on 3D part to draw boundary box">Boundary X1/X2/Y1/Y2 (m) · <i>Shift+Drag 3D</i></label>
+        <div class="row4">
+          <input type="number" id="bnd-x1" step="0.02" value="0.52" onchange="applyManualBoundary()">
+          <input type="number" id="bnd-x2" step="0.02" value="0.75" onchange="applyManualBoundary()">
+          <input type="number" id="bnd-y1" step="0.02" value="-0.36" onchange="applyManualBoundary()">
+          <input type="number" id="bnd-y2" step="0.02" value="0.05" onchange="applyManualBoundary()">
+        </div>
+      </div>
+
+      <!-- FWH20 GALVO PATTERN -->
+      <div class="sec">
+        <div class="sec-hdr">
+          <span class="sec-title">FWH20 GALVO PATTERN</span>
+          <button id="btn-smart" class="mini-tog on" onclick="toggleSmartPattern()">Smart: ON</button>
+        </div>
+        <div id="smart-badge" class="smart-note" title="">Auto: --</div>
+        <div class="row2">
+          <div>
+            <label>Waveform (0-8)</label>
+            <select id="inp-wave" onchange="onManualPatternEdit()">
+              <option value="0">0: Line-H (—)</option>
+              <option value="1">1: Line-V (|)</option>
+              <option value="2">2: Circle (◯)</option>
+              <option value="3" selected>3: Fill-Disc (⊘)</option>
+              <option value="4">4: Rect-Hatch (▦)</option>
+              <option value="5">5: Circ-Hatch (⊕)</option>
+              <option value="6">6: Sine-Wave (〰)</option>
+              <option value="7">7: Radial-Star (✳)</option>
+              <option value="8">8: Spiral-Star (◎)</option>
+            </select>
+          </div>
+          <div>
+            <label>Width / Step (mm)</label>
+            <div class="row2" style="gap:3px;">
+              <input type="number" id="inp-width" min="10" max="300" value="25" title="Galvo Width mm" onchange="onManualPatternEdit()">
+              <input type="number" id="inp-swath" min="10" max="120" value="20" title="Pass Stepover mm" onchange="loadScene()">
+            </div>
+          </div>
+          <div><label>Power %</label><input type="number" id="inp-power" min="0" max="100" value="38"></div>
+          <div><label>Freq Hz</label><input type="number" id="inp-freq" min="1" max="5000" value="2500"></div>
+        </div>
+        <div class="row2">
+          <div><label>Duty % (1-99)</label><input type="number" id="inp-duty" min="1" max="99" value="25"></div>
+          <div style="display:flex;align-items:flex-end;">
+            <button class="btn" style="width:100%;" onclick="applyLaserParams()">Apply Manual</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: CALIB -->
+    <div id="tab-calib" class="tab-body">
+      <div class="sec">
+        <div class="sec-hdr"><span class="sec-title">EYE-IN-HAND (T_flange_scanner)</span></div>
+        <div class="kpis">
+          <div class="kpi"><div class="k">Poses</div><div class="v" id="cal-poses">0 / 8</div></div>
+          <div class="kpi"><div class="k">RMS Fit</div><div class="v" id="cal-rms">--</div></div>
+          <div class="kpi"><div class="k">dXYZ (mm)</div><div class="v" id="cal-xyz" style="font-size:11px;">--</div></div>
+          <div class="kpi"><div class="k">GT Err</div><div class="v" id="cal-gt" style="font-size:11px;">--</div></div>
+        </div>
+        <div class="btns">
+          <button class="btn" onclick="calibStep()">+ Capture Pose</button>
+          <button class="btn" onclick="calibAuto()">8-Pose Auto</button>
+        </div>
+        <div class="btns">
+          <button class="btn ok" id="btn-cal-save" onclick="calibCommit()" style="padding:7px;font-size:11.5px;" disabled>Save to Config</button>
+          <button class="btn" onclick="calibReset()">Reset</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: CONFIG -->
+    <div id="tab-cfg" class="tab-body">
+      <div class="sec">
+        <div class="sec-hdr"><span class="sec-title">CELL HARDWARE (cell_config.json)</span></div>
+        <label>Robot Unit</label>
+        <select id="cfg-robot"></select>
+        <div class="row2">
+          <div><label>Focus (m)</label><input type="number" id="cfg-focus" step="0.05" min="0.30" max="1.50" value="0.80"></div>
+          <div><label>Table Z (m)</label><input type="number" id="cfg-table" step="0.05" min="-1.20" max="0.00" value="-0.55"></div>
+        </div>
+        <div class="btns">
+          <button class="btn" onclick="saveCellConfig()">Apply &amp; Save Config</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Center 3D Viewport -->
+  <div id="view-wrap">
+    <canvas id="glcanvas"></canvas>
+    <div id="hud-badge">Standoff: 0.800m | Step: 20mm</div>
+    <div id="legend-badge">
+      <span><i class="lg-dot" style="background:#ff4520;"></i>Rust</span>
+      <span><i class="lg-dot" style="background:#ffc11e;"></i>Grease</span>
+      <span><i class="lg-dot" style="background:#4be86b;"></i>Grime</span>
+      <span><i class="lg-dot" style="background:#38aeff;"></i>Buffer</span>
+    </div>
+    <div id="err-banner"></div>
+    <div id="dbg-drawer">
+      <div id="dbg-hdr">
+        <span id="dbg-path">logs/bigboi_debug.log</span>
+        <span style="cursor:pointer;color:#79c0ff;" onclick="refreshDebugLogs()">Refresh</span>
+      </div>
+      <div id="dbg-lines"></div>
+    </div>
+    <div id="toolbar">
+      <button onclick="resetCam()">Reset View</button>
+      <button id="btn-robot-mode" class="on" onclick="toggleRobotStyle()">Robot: Solid</button>
+      <button id="btn-bound-vis" class="on" onclick="toggleBoundVis()">Box: On</button>
+      <button id="btn-play" class="on" onclick="togglePlay()">Sim: Run</button>
+      <button id="btn-cone" class="on" onclick="toggleCone()">Beam: On</button>
+      <button id="btn-dbg" onclick="toggleDebugDrawer()">Log: Debug</button>
+    </div>
+  </div>
+
+  <!-- Right Sidebar -->
+  <div class="pane right">
+    <div class="sec">
+      <div class="sec-hdr"><span class="sec-title">CYCLE METRICS</span></div>
+      <div class="kpis">
+        <div class="kpi"><div class="k">Cloud Pts</div><div class="v" id="m-pts">--</div></div>
+        <div class="kpi"><div class="k">Target (+Buf)</div><div class="v" id="m-rust">--</div></div>
+        <div class="kpi"><div class="k">R / Grs / Grm</div><div class="v" id="m-classes" style="font-size:10.5px;">--</div></div>
+        <div class="kpi"><div class="k">Passes / Wpts</div><div class="v" id="m-wpts">--</div></div>
+        <div class="kpi"><div class="k">Clearance</div><div class="v" id="m-clear">--</div></div>
+        <div class="kpi"><div class="k">Plan Time</div><div class="v" id="m-time">--</div></div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-hdr"><span class="sec-title">INTERLOCK GATE</span></div>
+      <div id="gate-reason" style="font-size:11.5px;font-weight:700;margin-bottom:5px;">--</div>
+      <div class="btns">
+        <button id="btn-approve" class="btn ok" onclick="sendApprove()" disabled>APPROVE</button>
+        <button id="btn-decline" class="btn no" onclick="sendDecline()">DECLINE</button>
+      </div>
+    </div>
+
+    <div class="sec" style="flex:1;display:flex;flex-direction:column;">
+      <div class="sec-hdr"><span class="sec-title">SAFETY AUDIT</span></div>
+      <div id="audit"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const urlTok = new URLSearchParams(window.location.search).get('token');
+if (urlTok) { try { sessionStorage.setItem('bigboi_tok', urlTok); } catch (_) {} }
+const AUTH_TOKEN = urlTok || (() => { try { return sessionStorage.getItem('bigboi_tok') || ''; } catch (_) { return ''; } })();
+
+function showBanner(msg) {
+  const b = document.getElementById('err-banner');
+  if (!msg) { b.style.display = 'none'; return; }
+  b.textContent = msg;
+  b.style.display = 'block';
+  setTimeout(() => { if (b.textContent === msg) b.style.display = 'none'; }, 6000);
+}
+
+async function clientLog(level, message) {
+  try {
+    await fetch('/api/client_log', {
+      method: 'POST',
+      headers: {'X-BigBoi-Token': AUTH_TOKEN, 'Content-Type': 'application/json'},
+      body: JSON.stringify({level, message})
+    });
+  } catch (_) {}
+}
+window.addEventListener('error', e => clientLog('ERROR', `JS Error: ${e.message} (${e.lineno})`));
+window.addEventListener('unhandledrejection', e => clientLog('ERROR', `Unhandled Promise: ${e.reason}`));
+
+async function api(path, opts = {}) {
+  opts.headers = Object.assign({'X-BigBoi-Token': AUTH_TOKEN, 'Content-Type': 'application/json'}, opts.headers || {});
+  const r = await fetch(path, opts);
+  if (!r.ok) {
+    let txt = `${r.status}`;
+    try { const j = await r.json(); if (j.error) txt = `${r.status}: ${j.error}`; } catch (_) {}
+    showBanner(txt);
+    throw new Error(txt);
+  }
+  return r;
+}
+
+function switchTab(id, btn) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-body').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('tab-' + id).classList.add('active');
+  if (id === 'calib') refreshCalibStatus();
+}
+
+// ---------------- WebGL 3D Engine ----------------
+const canvas = document.getElementById('glcanvas');
+const gl = canvas.getContext('webgl', {antialias: true});
+
+const vsSrc = `
+  attribute vec3 aPos;
+  attribute vec3 aNorm;
+  attribute vec3 aCol;
+  uniform mat4 uMVP;
+  uniform float uPtSize;
+  uniform float uLit;
+  varying vec3 vCol;
+  void main() {
+    gl_Position = uMVP * vec4(aPos, 1.0);
+    gl_PointSize = uPtSize;
+    if (uLit > 0.5) {
+      vec3 L1 = normalize(vec3(-0.45, -0.55, 0.85));
+      vec3 L2 = normalize(vec3(0.6, 0.4, 0.3));
+      float d = max(dot(normalize(aNorm), L1), 0.0) * 0.68 + max(dot(normalize(aNorm), L2), 0.0) * 0.25 + 0.28;
+      vCol = min(aCol * d, vec3(1.0));
+    } else {
+      vCol = aCol;
+    }
+  }
+`;
+const fsSrc = `
+  precision mediump float;
+  varying vec3 vCol;
+  void main() { gl_FragColor = vec4(vCol, 1.0); }
+`;
+function mkShader(t, s) { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; }
+const prog = gl.createProgram();
+gl.attachShader(prog, mkShader(gl.VERTEX_SHADER, vsSrc));
+gl.attachShader(prog, mkShader(gl.FRAGMENT_SHADER, fsSrc));
+gl.linkProgram(prog);
+gl.useProgram(prog);
+
+const aPos  = gl.getAttribLocation(prog, 'aPos');
+const aNorm = gl.getAttribLocation(prog, 'aNorm');
+const aCol  = gl.getAttribLocation(prog, 'aCol');
+const uMVP  = gl.getUniformLocation(prog, 'uMVP');
+const uPt   = gl.getUniformLocation(prog, 'uPtSize');
+const uLit  = gl.getUniformLocation(prog, 'uLit');
+
+function createMeshBuf() { return { pos: gl.createBuffer(), nrm: gl.createBuffer(), col: gl.createBuffer(), count: 0 }; }
+const gridBuf    = createMeshBuf();
+const cloudBuf   = createMeshBuf();
+const boundBuf   = createMeshBuf();
+const pathBuf    = createMeshBuf();
+const calibBuf   = createMeshBuf();
+const wireArmBuf = createMeshBuf();
+const solidArmBuf= createMeshBuf();
+const beamBuf    = createMeshBuf();
+
+function uploadUnlit(b, pos, col) {
+  b.count = pos.length / 3;
+  gl.bindBuffer(gl.ARRAY_BUFFER, b.pos); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, b.col); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(col), gl.DYNAMIC_DRAW);
+}
+function uploadLit(b, pos, nrm, col) {
+  b.count = pos.length / 3;
+  gl.bindBuffer(gl.ARRAY_BUFFER, b.pos); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, b.nrm); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(nrm), gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, b.col); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(col), gl.DYNAMIC_DRAW);
+}
+function drawMesh(b, mode, lit, ptSize = 2.2) {
+  if (!b.count) return;
+  gl.uniform1f(uLit, lit ? 1.0 : 0.0);
+  gl.uniform1f(uPt, ptSize);
+  gl.bindBuffer(gl.ARRAY_BUFFER, b.pos); gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, b.col); gl.enableVertexAttribArray(aCol); gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 0, 0);
+  if (lit) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, b.nrm); gl.enableVertexAttribArray(aNorm); gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 0, 0);
+  } else {
+    gl.disableVertexAttribArray(aNorm); gl.vertexAttrib3f(aNorm, 0, 0, 1);
+  }
+  gl.drawArrays(mode, 0, b.count);
+}
+
+function addCylinder(P, N, C, pA, pB, rA, rB, rgb, capRGB, segs = 14) {
+  let dx = pB[0]-pA[0], dy = pB[1]-pA[1], dz = pB[2]-pA[2];
+  let len = Math.hypot(dx, dy, dz);
+  if (len < 1e-5) return;
+  let zx = dx/len, zy = dy/len, zz = dz/len;
+  let ux = Math.abs(zz) < 0.9 ? 0 : 1, uy = 0, uz = Math.abs(zz) < 0.9 ? 1 : 0;
+  let xx = uy*zz - uz*zy, xy = uz*zx - ux*zz, xz = ux*zy - uy*zx;
+  let xl = Math.hypot(xx,xy,xz); xx/=xl; xy/=xl; xz/=xl;
+  let yx = zy*xz - zz*xy, yy = zz*xx - zx*xz, yz = zx*xy - zy*xx;
+
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * Math.PI * 2, a1 = ((i + 1) / segs) * Math.PI * 2;
+    const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    const n0 = [xx*c0 + yx*s0, xy*c0 + yy*s0, xz*c0 + yz*s0];
+    const n1 = [xx*c1 + yx*s1, xy*c1 + yy*s1, xz*c1 + yz*s1];
+    const v00 = [pA[0]+n0[0]*rA, pA[1]+n0[1]*rA, pA[2]+n0[2]*rA];
+    const v01 = [pA[0]+n1[0]*rA, pA[1]+n1[1]*rA, pA[2]+n1[2]*rA];
+    const v10 = [pB[0]+n0[0]*rB, pB[1]+n0[1]*rB, pB[2]+n0[2]*rB];
+    const v11 = [pB[0]+n1[0]*rB, pB[1]+n1[1]*rB, pB[2]+n1[2]*rB];
+
+    P.push(...v00, ...v10, ...v11, ...v00, ...v11, ...v01);
+    N.push(...n0,  ...n0,  ...n1,  ...n0,  ...n1,  ...n1);
+    for (let k = 0; k < 6; k++) C.push(...rgb);
+
+    const cc = capRGB || rgb;
+    P.push(...pA, ...v01, ...v00); N.push(-zx,-zy,-zz, -zx,-zy,-zz, -zx,-zy,-zz); C.push(...cc, ...cc, ...cc);
+    P.push(...pB, ...v10, ...v11); N.push( zx, zy, zz,  zx, zy, zz,  zx, zy, zz); C.push(...cc, ...cc, ...cc);
+  }
+}
+
+function addOrientedBox(P, N, C, F, minB, maxB, rgb) {
+  const tf = (lx, ly, lz) => [
+    F[0] + F[3]*lx + F[6]*ly + F[9]*lz,
+    F[1] + F[4]*lx + F[7]*ly + F[10]*lz,
+    F[2] + F[5]*lx + F[8]*ly + F[11]*lz
+  ];
+  const tn = (nx, ny, nz) => [
+    F[3]*nx + F[6]*ny + F[9]*nz,
+    F[4]*nx + F[7]*ny + F[10]*nz,
+    F[5]*nx + F[8]*ny + F[11]*nz
+  ];
+  const [x0,y0,z0] = minB, [x1,y1,z1] = maxB;
+  const faces = [
+    [[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1], [1,0,0]],
+    [[x0,y1,z0],[x0,y0,z0],[x0,y0,z1],[x0,y1,z1], [-1,0,0]],
+    [[x1,y1,z0],[x0,y1,z0],[x0,y1,z1],[x1,y1,z1], [0,1,0]],
+    [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1], [0,-1,0]],
+    [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1], [0,0,1]],
+    [[x0,y1,z0],[x1,y1,z0],[x1,y0,z0],[x0,y0,z0], [0,0,-1]]
+  ];
+  for (const [a,b,c,d, nm] of faces) {
+    const va=tf(...a), vb=tf(...b), vc=tf(...c), vd=tf(...d), vn=tn(...nm);
+    P.push(...va,...vb,...vc, ...va,...vc,...vd);
+    for (let k=0;k<6;k++) { N.push(...vn); C.push(...rgb); }
+  }
+}
+
+// 3D Moddable Boundary Fence on target part surface
+function rebuildBoundaryFence(x1, x2, y1, y2, zSurf, isCustom) {
+  const p = [], c = [];
+  const z0 = zSurf - 0.012, z1 = zSurf + 0.032;
+  const col = isCustom ? [1.0, 0.82, 0.18] : [0.22, 0.78, 1.0];
+  const corners = [[x1,y1], [x2,y1], [x2,y2], [x1,y2]];
+  for (let i = 0; i < 4; i++) {
+    const [ax,ay] = corners[i], [bx,by] = corners[(i+1)%4];
+    p.push(ax,ay,z0, bx,by,z0, ax,ay,z1, bx,by,z1, ax,ay,z0, ax,ay,z1);
+    for (let k = 0; k < 6; k++) c.push(...col);
+  }
+  uploadUnlit(boundBuf, p, c);
+}
+
+function appendGalvoPattern3D(bp, bc, surf, nrm, slot, widthMm) {
+  const R = Math.max(0.008, (widthMm * 0.001) * 0.5);
+  let ux = Math.abs(nrm[2]) < 0.9 ? 0 : 1, uy = 0, uz = Math.abs(nrm[2]) < 0.9 ? 1 : 0;
+  let tx = uy*nrm[2]-uz*nrm[1], ty = uz*nrm[0]-ux*nrm[2], tz = ux*nrm[1]-uy*nrm[0];
+  let tl = Math.hypot(tx,ty,tz); tx/=tl; ty/=tl; tz/=tl;
+  let bx = nrm[1]*tz-nrm[2]*ty, by = nrm[2]*tx-nrm[0]*tz, bz = nrm[0]*ty-nrm[1]*tx;
+  const pt = (u, v) => [
+    surf[0] + tx*u + bx*v + nrm[0]*0.003,
+    surf[1] + ty*u + by*v + nrm[1]*0.003,
+    surf[2] + tz*u + bz*v + nrm[2]*0.003
+  ];
+  const seg = (u0,v0, u1,v1, col=[1.0, 0.72, 0.15]) => {
+    bp.push(...pt(u0,v0), ...pt(u1,v1));
+    bc.push(...col, ...col);
+  };
+
+  if (slot === 0) { seg(-R,0, R,0); }
+  else if (slot === 1) { seg(0,-R, 0,R); }
+  else if (slot === 2 || slot === 3 || slot === 5) {
+    const N = 20;
+    for (let i=0;i<N;i++) {
+      const a0=(i/N)*Math.PI*2, a1=((i+1)/N)*Math.PI*2;
+      seg(Math.cos(a0)*R, Math.sin(a0)*R, Math.cos(a1)*R, Math.sin(a1)*R);
+    }
+    if (slot === 3) {
+      for (let s=-0.7; s<=0.71; s+=0.35) {
+        const w = Math.sqrt(Math.max(0, 1 - s*s)) * R;
+        seg(-w, s*R, w, s*R);
+      }
+    } else if (slot === 5) {
+      for (let s=-0.6; s<=0.61; s+=0.4) {
+        const w = Math.sqrt(Math.max(0, 1 - s*s)) * R;
+        seg(-w, s*R, w, s*R);
+        seg(s*R, -w, s*R, w);
+      }
+    }
+  } else if (slot === 4) {
+    for (let s=-1; s<=1.01; s+=0.5) {
+      seg(-R, s*R, R, s*R);
+      seg(s*R, -R, s*R, R);
+    }
+  } else if (slot === 6) {
+    const N = 20;
+    for (let i=0;i<N;i++) {
+      const t0 = -1 + 2*(i/N), t1 = -1 + 2*((i+1)/N);
+      seg(t0*R, Math.sin(t0*Math.PI*3)*R*0.55, t1*R, Math.sin(t1*Math.PI*3)*R*0.55);
+    }
+  } else if (slot === 7) {
+    for (let k=0;k<6;k++) {
+      const a = (k/6)*Math.PI;
+      seg(-Math.cos(a)*R, -Math.sin(a)*R, Math.cos(a)*R, Math.sin(a)*R);
+    }
+  } else {
+    const N = 26;
+    for (let i=0;i<N;i++) {
+      const f0=i/N, f1=(i+1)/N, a0=f0*Math.PI*6, a1=f1*Math.PI*6;
+      seg(Math.cos(a0)*R*f0, Math.sin(a0)*R*f0, Math.cos(a1)*R*f1, Math.sin(a1)*R*f1);
+    }
+  }
+}
+
+let tableZM = -0.55;
+let linkRadii = [0.085, 0.075, 0.065, 0.055, 0.055, 0.050];
+let robotTheme = [0.24, 0.58, 0.88];
+let smartPatternOn = true;
+let activeWaveSlot = 3;
+let activeWidthMm  = 25.0;
+let contamMask     = 7; // 1=Rust | 2=Grease | 4=Grime
+let customBoundOn  = false;
+let activeBoundZ   = -0.46;
+let showBoundBox   = true;
+
+function rebuildGrid(zT) {
+  const p = [], c = [];
+  for (let i = -6; i <= 6; i++) {
+    const v = i * 0.15;
+    p.push(-0.15, v, zT, 1.35, v, zT); c.push(0.16,0.20,0.26, 0.16,0.20,0.26);
+    const x = -0.15 + (i + 6) * 0.125;
+    p.push(x, -0.9, zT, x, 0.9, zT); c.push(0.16,0.20,0.26, 0.16,0.20,0.26);
+  }
+  p.push(0,0,0, 0.18,0,0); c.push(0.9,0.25,0.25, 0.9,0.25,0.25);
+  p.push(0,0,0, 0,0.18,0); c.push(0.25,0.9,0.25, 0.25,0.9,0.25);
+  p.push(0,0,0, 0,0,0.18); c.push(0.25,0.55,1.0, 0.25,0.55,1.0);
+  uploadUnlit(gridBuf, p, c);
+}
+rebuildGrid(tableZM);
+
+function buildRobotVisuals(wp) {
+  if (!wp || !wp.frames || wp.frames.length < 9) return;
+  const F = wp.frames;
+
+  const wpPos = [], wpCol = [];
+  for (let i = 0; i < 6; i++) {
+    wpPos.push(F[i][0],F[i][1],F[i][2], F[i+1][0],F[i+1][1],F[i+1][2]);
+    wpCol.push(...robotTheme, ...robotTheme);
+  }
+  wpPos.push(F[6][0],F[6][1],F[6][2], F[7][0],F[7][1],F[7][2]); wpCol.push(0,0.9,0.9, 0,0.9,0.9);
+  wpPos.push(F[6][0],F[6][1],F[6][2], F[8][0],F[8][1],F[8][2]); wpCol.push(1,0.55,0.1, 1,0.55,0.1);
+  uploadUnlit(wireArmBuf, wpPos, wpCol);
+
+  const P = [], N = [], C = [];
+  const silver = [0.76, 0.79, 0.83], darkGray = [0.22, 0.25, 0.29], capCol = robotTheme;
+
+  addCylinder(P, N, C, [0,0,tableZM], [0,0,-0.02], 0.115, 0.095, [0.28,0.31,0.36], darkGray, 16);
+  addCylinder(P, N, C, [0,0,-0.02],   [0,0,0.01],  0.125, 0.125, darkGray, darkGray, 16);
+
+  for (let i = 0; i < 6; i++) {
+    const pA = [F[i][0], F[i][1], F[i+1] ? F[i][2] : 0];
+    const pB = [F[i+1][0], F[i+1][1], F[i+1][2]];
+    const r = linkRadii[i] || 0.06;
+    const bodyCol = (i === 1 || i === 2) ? silver : [0.62, 0.66, 0.72];
+    addCylinder(P, N, C, pA, pB, r * 0.78, r * 0.72, bodyCol, capCol, 14);
+    const jz = [F[i][9], F[i][10], F[i][11]];
+    const d0 = [pA[0] - jz[0]*r*0.85, pA[1] - jz[1]*r*0.85, pA[2] - jz[2]*r*0.85];
+    const d1 = [pA[0] + jz[0]*r*0.85, pA[1] + jz[1]*r*0.85, pA[2] + jz[2]*r*0.85];
+    addCylinder(P, N, C, d0, d1, r * 0.96, r * 0.96, darkGray, capCol, 14);
+  }
+
+  addCylinder(P, N, C, [F[6][0],F[6][1],F[6][2]], [F[7][0],F[7][1],F[7][2]], 0.018, 0.018, darkGray, darkGray, 8);
+  addOrientedBox(P, N, C, F[7], [-0.085, -0.024, -0.022], [0.085, 0.024, 0.018], [0.16, 0.19, 0.23]);
+  addOrientedBox(P, N, C, F[7], [-0.070, -0.020,  0.018], [0.070, 0.020, 0.021], [0.05, 0.75, 0.85]);
+
+  const FL = F[8];
+  addCylinder(P, N, C, [F[6][0],F[6][1],F[6][2]], [FL[0],FL[1],FL[2]], 0.022, 0.022, darkGray, darkGray, 8);
+  addOrientedBox(P, N, C, FL, [-0.028, -0.028, -0.110], [0.028, 0.028, -0.025], [0.18, 0.72, 0.16]);
+  addOrientedBox(P, N, C, FL, [-0.036, -0.036, -0.025], [0.036, 0.036,  0.035], [0.58, 0.60, 0.66]);
+  addOrientedBox(P, N, C, FL, [-0.032, -0.088, -0.055], [0.032, -0.036, 0.015], [0.52, 0.54, 0.60]);
+  const qbhA = [FL[0] - FL[9]*0.110, FL[1] - FL[10]*0.110, FL[2] - FL[11]*0.110];
+  const qbhB = [FL[0] - FL[9]*0.195, FL[1] - FL[10]*0.195, FL[2] - FL[11]*0.195];
+  addCylinder(P, N, C, qbhA, qbhB, 0.024, 0.018, [0.20, 0.22, 0.26], [0.85, 0.2, 0.2], 10);
+  const nozA = [FL[0] + FL[9]*0.035, FL[1] + FL[10]*0.035, FL[2] + FL[11]*0.035];
+  const nozB = [FL[0] + FL[9]*0.068, FL[1] + FL[10]*0.068, FL[2] + FL[11]*0.068];
+  addCylinder(P, N, C, nozA, nozB, 0.024, 0.019, [0.25, 0.27, 0.30], [0.15, 0.80, 0.20], 12);
+
+  uploadLit(solidArmBuf, P, N, C);
+
+  const bp = [], bc = [];
+  if (showCone && wp.surface) {
+    const s = wp.surface, hw = Math.max(0.01, (activeWidthMm * 0.001) * 0.5);
+    bp.push(nozB[0],nozB[1],nozB[2], s[0],s[1]-hw,s[2]);
+    bp.push(nozB[0],nozB[1],nozB[2], s[0],s[1]+hw,s[2]);
+    for (let k = 0; k < 4; k++) bc.push(1.0, 0.28, 0.14);
+    appendGalvoPattern3D(bp, bc, s, wp.normal || [0,0,1], activeWaveSlot, activeWidthMm);
+  }
+  uploadUnlit(beamBuf, bp, bc);
+}
+
+// Orbit Camera + Shift-Drag 3D Raycast Boundary Box Drawing
+let camYaw = -0.72, camPitch = 0.46, camDist = 1.95, camTarget = [0.54, -0.10, -0.22];
+let drag = false, rDrag = false, boxDrag = false, boxStartXY = null, lx = 0, ly = 0;
+function resetCam() { camYaw = -0.72; camPitch = 0.46; camDist = 1.95; camTarget = [0.54, -0.10, -0.22]; }
+
+function screenRayToPlaneZ(clientX, clientY, planeZ) {
+  const rect = canvas.getBoundingClientRect();
+  const ndcX = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+  const ndcY = 1 - ((clientY - rect.top) / Math.max(1, rect.height)) * 2;
+  const asp = rect.width / Math.max(1, rect.height);
+  const tanHalf = Math.tan(0.76 / 2);
+
+  const eye = [
+    camTarget[0] + camDist * Math.cos(camPitch) * Math.cos(camYaw),
+    camTarget[1] + camDist * Math.cos(camPitch) * Math.sin(camYaw),
+    camTarget[2] + camDist * Math.sin(camPitch)
+  ];
+  let zx=eye[0]-camTarget[0], zy=eye[1]-camTarget[1], zz=eye[2]-camTarget[2], zl=Math.hypot(zx,zy,zz); zx/=zl; zy/=zl; zz/=zl;
+  let xx=-zy, xy=zx, xz=0, xl=Math.hypot(xx,xy); xx/=xl; xy/=xl;
+  let yx=zy*xz-zz*xy, yy=zz*xx-zx*xz, yz=zx*xy-zy*xx;
+
+  const rx = xx*(ndcX*asp*tanHalf) + yx*(ndcY*tanHalf) - zx;
+  const ry = xy*(ndcX*asp*tanHalf) + yy*(ndcY*tanHalf) - zy;
+  const rz = xz*(ndcX*asp*tanHalf) + yz*(ndcY*tanHalf) - zz;
+  if (Math.abs(rz) < 1e-4) return null;
+  const t = (planeZ - eye[2]) / rz;
+  if (t <= 0) return null;
+  return [eye[0] + rx*t, eye[1] + ry*t];
+}
+
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('mousedown', e => {
+  if (e.shiftKey && e.button === 0) {
+    const hit = screenRayToPlaneZ(e.clientX, e.clientY, activeBoundZ);
+    if (hit) { boxDrag = true; boxStartXY = hit; return; }
+  }
+  drag = true; rDrag = (e.button === 2); lx = e.clientX; ly = e.clientY;
+});
+window.addEventListener('mouseup', async () => {
+  if (boxDrag) {
+    boxDrag = false;
+    customBoundOn = true;
+    await loadScene();
+  }
+  drag = false;
+});
+window.addEventListener('mousemove', e => {
+  if (boxDrag && boxStartXY) {
+    const hit = screenRayToPlaneZ(e.clientX, e.clientY, activeBoundZ);
+    if (hit) {
+      const x1 = Math.min(boxStartXY[0], hit[0]), x2 = Math.max(boxStartXY[0], hit[0]);
+      const y1 = Math.min(boxStartXY[1], hit[1]), y2 = Math.max(boxStartXY[1], hit[1]);
+      if (x2 - x1 > 0.015 && y2 - y1 > 0.015) {
+        document.getElementById('bnd-x1').value = x1.toFixed(2);
+        document.getElementById('bnd-x2').value = x2.toFixed(2);
+        document.getElementById('bnd-y1').value = y1.toFixed(2);
+        document.getElementById('bnd-y2').value = y2.toFixed(2);
+        rebuildBoundaryFence(x1, x2, y1, y2, activeBoundZ, true);
+      }
+    }
+    return;
+  }
+  if (!drag) return;
+  const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
+  if (!rDrag) { camYaw -= dx * 0.007; camPitch = Math.max(-1.45, Math.min(1.45, camPitch + dy * 0.007)); }
+  else { const s = camDist * 0.0012; camTarget[0] -= Math.sin(camYaw)*dx*s; camTarget[1] += Math.cos(camYaw)*dx*s; camTarget[2] += dy*s; }
+});
+canvas.addEventListener('wheel', e => { e.preventDefault(); camDist = Math.max(0.35, Math.min(5.5, camDist * (1 + e.deltaY * 0.001))); }, {passive: false});
+
+function mMul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++)
+    o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+  return o;
+}
+function mPersp(fov, asp, n, f) { const t = 1/Math.tan(fov/2), nf = 1/(n-f); return new Float32Array([t/asp,0,0,0, 0,t,0,0, 0,0,(f+n)*nf,-1, 0,0,2*f*n*nf,0]); }
+function mLook(eye, ctr) {
+  let zx=eye[0]-ctr[0], zy=eye[1]-ctr[1], zz=eye[2]-ctr[2], zl=Math.hypot(zx,zy,zz); zx/=zl; zy/=zl; zz/=zl;
+  let xx=-zy, xy=zx, xz=0, xl=Math.hypot(xx,xy); xx/=xl; xy/=xl;
+  let yx=zy*xz-zz*xy, yy=zz*xx-zx*xz, yz=zx*xy-zy*xx;
+  return new Float32Array([xx,yx,zx,0, xy,yy,zy,0, xz,yz,zz,0, -(xx*eye[0]+xy*eye[1]), -(yx*eye[0]+yy*eye[1]+yz*eye[2]), -(zx*eye[0]+zy*eye[1]+zz*eye[2]), 1]);
+}
+
+let rawCloud = null, waypoints = [], solidRobot = true, animPlay = true, showCone = true, animIdx = 0, lastTick = 0;
+
+function toggleRobotStyle() {
+  solidRobot = !solidRobot;
+  const b = document.getElementById('btn-robot-mode');
+  b.textContent = solidRobot ? 'Robot: Solid' : 'Robot: Wire';
+  b.classList.toggle('on', solidRobot);
+}
+function toggleBoundVis() {
+  showBoundBox = !showBoundBox;
+  const b = document.getElementById('btn-bound-vis');
+  b.textContent = showBoundBox ? 'Box: On' : 'Box: Off';
+  b.classList.toggle('on', showBoundBox);
+}
+function togglePlay() {
+  animPlay = !animPlay;
+  const b = document.getElementById('btn-play');
+  b.textContent = animPlay ? 'Sim: Run' : 'Sim: Hold';
+  b.classList.toggle('on', animPlay);
+}
+function toggleCone() {
+  showCone = !showCone;
+  const b = document.getElementById('btn-cone');
+  b.textContent = showCone ? 'Beam: On' : 'Beam: Off';
+  b.classList.toggle('on', showCone);
+  if (waypoints.length) buildRobotVisuals(waypoints[animIdx % waypoints.length]);
+}
+
+async function refreshDebugLogs() {
+  const j = await (await api('/api/logs')).json();
+  document.getElementById('dbg-path').textContent = `${j.log_file} (#${j.total_seq})`;
+  const box = document.getElementById('dbg-lines');
+  box.innerHTML = (j.entries || []).map(e =>
+    `<div class="dl-${e.lvl}">[${e.ts.slice(11)}] [${e.lvl}] [${e.sub}] ${e.msg}</div>`
+  ).join('');
+  box.scrollTop = box.scrollHeight;
+}
+function toggleDebugDrawer() {
+  const d = document.getElementById('dbg-drawer');
+  const b = document.getElementById('btn-dbg');
+  const open = d.classList.toggle('open');
+  b.classList.toggle('on', open);
+  if (open) refreshDebugLogs();
+}
+
+function rebuildCloudColors() {
+  if (!rawCloud) return;
+  const mode = document.getElementById('color-mode').value;
+  const n = rawCloud.length / 11;
+  const pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const o = i * 11;
+    pos[i*3]=rawCloud[o]; pos[i*3+1]=rawCloud[o+1]; pos[i*3+2]=rawCloud[o+2];
+    const r=rawCloud[o+6], g=rawCloud[o+7], b=rawCloud[o+8], ir=rawCloud[o+9], cls=Math.round(rawCloud[o+10]);
+    if (mode === 'rgb') { col[i*3]=r/255; col[i*3+1]=g/255; col[i*3+2]=b/255; }
+    else if (mode === 'ir') {
+      const v = ir / 255;
+      col[i*3]=v*0.85; col[i*3+1]=v; col[i*3+2]=Math.min(1, v*1.1);
+    } else if (mode === 'mask') {
+      if (cls === 1)      { col[i*3]=1.00; col[i*3+1]=0.27; col[i*3+2]=0.12; } // Rust: Ferric Orange-Red
+      else if (cls === 2) { col[i*3]=1.00; col[i*3+1]=0.76; col[i*3+2]=0.12; } // Grease: Amber-Gold
+      else if (cls === 4) { col[i*3]=0.30; col[i*3+1]=0.91; col[i*3+2]=0.42; } // Grime: Bright Lime-Mint
+      else if (cls === 8) { col[i*3]=0.22; col[i*3+1]=0.68; col[i*3+2]=1.00; } // Buffer Halo: Sky Cyan
+      else { const l = Math.max(0.16, (r+g+b)/(3*255)*0.62); col[i*3]=l; col[i*3+1]=l; col[i*3+2]=l+0.05; }
+    } else {
+      col[i*3]=Math.abs(rawCloud[o+3]); col[i*3+1]=Math.abs(rawCloud[o+4]); col[i*3+2]=Math.abs(rawCloud[o+5]);
+    }
+  }
+  uploadUnlit(cloudBuf, pos, col);
+}
+
+function render(ts) {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0.03, 0.04, 0.06, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+
+  const eye = [
+    camTarget[0] + camDist * Math.cos(camPitch) * Math.cos(camYaw),
+    camTarget[1] + camDist * Math.cos(camPitch) * Math.sin(camYaw),
+    camTarget[2] + camDist * Math.sin(camPitch)
+  ];
+  gl.uniformMatrix4fv(uMVP, false, mMul(mPersp(0.76, w / Math.max(1, h), 0.02, 20.0), mLook(eye, camTarget)));
+
+  drawMesh(gridBuf,  gl.LINES,  false);
+  drawMesh(cloudBuf, gl.POINTS, false, 2.3);
+  if (showBoundBox) drawMesh(boundBuf, gl.LINES, false);
+  drawMesh(pathBuf,  gl.LINES,  false);
+  drawMesh(calibBuf, gl.LINES,  false);
+
+  if (waypoints.length > 0) {
+    if (animPlay && waypoints.length > 1 && ts - lastTick > 85) {
+      animIdx = (animIdx + 1) % waypoints.length;
+      lastTick = ts;
+      buildRobotVisuals(waypoints[animIdx]);
+    }
+    if (solidRobot) drawMesh(solidArmBuf, gl.TRIANGLES, true);
+    else drawMesh(wireArmBuf, gl.LINES, false);
+    drawMesh(beamBuf, gl.LINES, false);
+  }
+  requestAnimationFrame(render);
+}
+requestAnimationFrame(render);
+
+function updateUiStatus(st) {
+  document.getElementById('badge-robot').textContent = st.robot_id.toUpperCase();
+  document.getElementById('badge-head').textContent  = `${st.laser_model.split('-')[0]} (${st.focal_standoff_m.toFixed(2)}m)`;
+  const bv = document.getElementById('badge-vision');
+  bv.textContent = st.lighting ? st.lighting.active_domain : 'ACTIVE_IR_RGBD';
+  bv.className = 'pill ' + ((st.lighting && st.lighting.regime !== 'NOMINAL' && st.lighting.regime !== 'ACTIVE_IR_RGBD') ? 'active' : 'safe');
+
+  document.getElementById('hud-badge').textContent =
+    `Standoff: ${st.focal_standoff_m.toFixed(3)}m | Step: ${st.effective_stepover_mm.toFixed(0)}mm | Luma: ${st.lighting ? st.lighting.rgb_luma.toFixed(0) : '--'}`;
+
+  if (st.miraco_status && st.miraco_status !== 'IDLE') {
+    const mp = document.getElementById('miraco-pill');
+    mp.textContent = `${st.miraco_status} (${st.miraco_ms.toFixed(0)}ms)`;
+    mp.style.color = st.miraco_status === 'LIVE_UVC_OK' ? 'var(--ok-hi)' : 'var(--danger-hi)';
+  }
+
+  if (st.contaminants) {
+    const cm = st.contaminants;
+    contamMask    = cm.enabled_mask;
+    customBoundOn = cm.custom_boundary;
+    document.getElementById('chip-rust').classList.toggle('on',   (contamMask & 1) !== 0);
+    document.getElementById('chip-grease').classList.toggle('on', (contamMask & 2) !== 0);
+    document.getElementById('chip-grime').classList.toggle('on',  (contamMask & 4) !== 0);
+    document.getElementById('btn-bound-fit').classList.toggle('on', customBoundOn);
+    document.getElementById('btn-bound-fit').textContent = customBoundOn ? 'Fit Auto' : 'Auto-Fit';
+
+    if (cm.bound && cm.bound.length >= 5) {
+      activeBoundZ = cm.bound[4];
+      document.getElementById('bnd-x1').value = cm.bound[0].toFixed(2);
+      document.getElementById('bnd-x2').value = cm.bound[1].toFixed(2);
+      document.getElementById('bnd-y1').value = cm.bound[2].toFixed(2);
+      document.getElementById('bnd-y2').value = cm.bound[3].toFixed(2);
+      rebuildBoundaryFence(cm.bound[0], cm.bound[1], cm.bound[2], cm.bound[3], cm.bound[4], customBoundOn);
+    }
+    document.getElementById('m-classes').textContent = `${cm.rust_pts} / ${cm.grease_pts} / ${cm.grime_pts}`;
+  }
+
+  smartPatternOn = st.smart_pattern_enabled;
+  activeWaveSlot = st.active_waveform_slot;
+  activeWidthMm  = st.active_scan_width_mm;
+  const bs = document.getElementById('btn-smart');
+  bs.textContent = smartPatternOn ? 'Smart: ON' : 'Smart: OFF';
+  bs.classList.toggle('on', smartPatternOn);
+
+  if (st.smart_pattern && st.rust_points > 0) {
+    const sp = st.smart_pattern;
+    const sb = document.getElementById('smart-badge');
+    sb.textContent = `${smartPatternOn ? 'Auto' : 'Rec'}: ${sp.rationale}`;
+    sb.title = sp.rationale;
+    if (smartPatternOn) {
+      document.getElementById('inp-wave').value  = String(sp.slot);
+      document.getElementById('inp-width').value = Math.round(sp.scan_width_mm);
+      document.getElementById('inp-power').value = Math.round(sp.power_pct);
+      document.getElementById('inp-freq').value  = Math.round(sp.freq_hz);
+      document.getElementById('inp-duty').value  = Math.round(sp.duty_pct);
+      document.getElementById('inp-swath').value = Math.round(sp.stepover_mm);
+    }
+  } else {
+    document.getElementById('smart-badge').textContent = 'No enabled contaminant inside boundary';
+  }
+
+  const pf = document.getElementById('pill-fsm');
+  pf.textContent = st.fsm_state;
+  pf.className = 'pill ' + (st.fsm_state === 'STOPPED' || st.fsm_state === 'BLOCKED' ? 'fault' : (st.fsm_state === 'ACTIVE' ? 'active' : 'safe'));
+
+  const pl = document.getElementById('pill-laser');
+  pl.textContent = 'LASER: ' + st.laser_output;
+  pl.className = 'pill ' + (st.laser_output === 'ON' ? 'active' : (st.laser_output === 'UNKNOWN' ? 'fault' : 'safe'));
+
+  const pg = document.getElementById('pill-gate');
+  pg.textContent = st.all_approved ? 'GATE OK' : 'LOCKED';
+  pg.className = 'pill ' + (st.all_approved ? 'safe' : 'fault');
+
+  const bufCnt = (st.contaminants && st.contaminants.buffer_cells > 0) ? ` (+${st.contaminants.buffer_cells}b)` : '';
+  document.getElementById('m-pts').textContent   = st.total_points.toLocaleString();
+  document.getElementById('m-rust').textContent  = st.rust_points.toLocaleString() + bufCnt;
+  document.getElementById('m-wpts').textContent  = `${st.pass_count} / ${st.approved_waypoints}`;
+  document.getElementById('m-clear').textContent = st.min_clearance_mm > 9000 ? '--' : `${st.min_clearance_mm.toFixed(0)} mm`;
+  document.getElementById('m-time').textContent  = `${st.compute_ms.toFixed(1)} ms`;
+
+  const gr = document.getElementById('gate-reason');
+  gr.textContent = st.all_approved ? 'CLEAR' : st.fault_reason;
+  gr.style.color = st.all_approved ? 'var(--ok-hi)' : 'var(--danger-hi)';
+  document.getElementById('btn-approve').disabled = !st.all_approved;
+
+  const ab = document.getElementById('audit');
+  ab.innerHTML = st.audit_log.map(l => `<div>&gt; ${l}</div>`).join('');
+  ab.scrollTop = ab.scrollHeight;
+
+  if (document.getElementById('dbg-drawer').classList.contains('open')) refreshDebugLogs();
+}
+
+async function syncConfig() {
+  const cfg = await (await api('/api/config')).json();
+  tableZM = cfg.table_z_m;
+  linkRadii = cfg.link_radii_m;
+  robotTheme = cfg.theme_rgb;
+  rebuildGrid(tableZM);
+
+  const sel = document.getElementById('cfg-robot');
+  sel.innerHTML = cfg.robots.map(r => `<option value="${r.id}" ${r.id===cfg.active_robot_id?'selected':''}>${r.name}</option>`).join('');
+  document.getElementById('cfg-focus').value = cfg.focal_standoff_m;
+  document.getElementById('cfg-table').value = cfg.table_z_m;
+}
+
+async function syncAll() {
+  const [stRes, planRes, binRes] = await Promise.all([api('/api/status'), api('/api/plan'), api('/api/pointcloud.bin')]);
+  const st = await stRes.json(), plan = await planRes.json(), buf = await binRes.arrayBuffer();
+
+  if (st.scene === 'live_miraco_uvc' && st.rust_points === 0 && document.getElementById('color-mode').value === 'mask') {
+    document.getElementById('color-mode').value = 'rgb';
+  } else if (st.scene !== 'live_miraco_uvc' && st.rust_points > 0 && document.getElementById('color-mode').value === 'rgb') {
+    document.getElementById('color-mode').value = 'mask';
+  }
+
+  updateUiStatus(st);
+  rawCloud = new Float32Array(buf);
+  rebuildCloudColors();
+
+  waypoints = plan.waypoints || [];
+  animIdx = 0;
+  const p = [], c = [];
+  for (let i = 0; i < waypoints.length; i++) {
+    const s = waypoints[i].surface, n = waypoints[i].normal;
+    if (!s) continue;
+    if (i > 0 && waypoints[i-1].surface && waypoints[i].pass_id === waypoints[i-1].pass_id) {
+      const pv = waypoints[i-1].surface;
+      p.push(pv[0],pv[1],pv[2]+0.002, s[0],s[1],s[2]+0.002); c.push(0.2,0.95,0.4, 0.2,0.95,0.4);
+    }
+    p.push(s[0],s[1],s[2], s[0]+n[0]*0.035, s[1]+n[1]*0.035, s[2]+n[2]*0.035); c.push(0.2,0.7,1, 0.2,0.7,1);
+  }
+  uploadUnlit(pathBuf, p, c);
+  if (waypoints.length) buildRobotVisuals(waypoints[0]);
+}
+
+function onTargetChanged() {
+  customBoundOn = false;
+  loadScene();
+}
+
+function toggleContam(bit) {
+  contamMask ^= bit;
+  loadScene();
+}
+
+function applyManualBoundary() {
+  customBoundOn = true;
+  loadScene();
+}
+
+function resetBoundaryAuto() {
+  customBoundOn = false;
+  loadScene();
+}
+
+async function loadScene() {
+  calibBuf.count = 0;
+  const body = {
+    scene: document.getElementById('scene-select').value,
+    swath_mm: parseFloat(document.getElementById('inp-swath').value) || 25,
+    smart_pattern: smartPatternOn,
+    domain: parseInt(document.getElementById('inp-domain').value, 10),
+    sim_env: document.getElementById('inp-env').value,
+    contam_mask: contamMask,
+    threshold_pct: parseFloat(document.getElementById('inp-thresh').value),
+    buffer_mm: parseFloat(document.getElementById('inp-buf').value),
+    custom_boundary: customBoundOn,
+    bound_min_x: parseFloat(document.getElementById('bnd-x1').value),
+    bound_max_x: parseFloat(document.getElementById('bnd-x2').value),
+    bound_min_y: parseFloat(document.getElementById('bnd-y1').value),
+    bound_max_y: parseFloat(document.getElementById('bnd-y2').value)
+  };
+  await api('/api/load_scene', { method: 'POST', body: JSON.stringify(body) });
+  await syncAll();
+}
+
+async function toggleSmartPattern() {
+  smartPatternOn = !smartPatternOn;
+  await loadScene();
+}
+
+function onManualPatternEdit() {
+  smartPatternOn = false;
+  document.getElementById('btn-smart').textContent = 'Smart: OFF';
+  document.getElementById('btn-smart').classList.remove('on');
+  activeWaveSlot = parseInt(document.getElementById('inp-wave').value, 10);
+  activeWidthMm  = parseFloat(document.getElementById('inp-width').value) || 25;
+  if (waypoints.length) buildRobotVisuals(waypoints[animIdx % waypoints.length]);
+}
+
+async function captureMiraco() {
+  const btn = document.getElementById('btn-scan-miraco');
+  btn.disabled = true; btn.textContent = 'Scanning...';
+  try {
+    await api('/api/capture_miraco', { method: 'POST', body: '{}' });
+    document.getElementById('scene-select').value = 'live_miraco_uvc';
+    document.getElementById('inp-env').value = 'normal';
+    customBoundOn = false;
+    await syncAll();
+  } finally {
+    btn.disabled = false; btn.textContent = 'Scan MIRACO';
+  }
+}
+
+async function applyLaserParams() {
+  smartPatternOn = false;
+  const body = {
+    smart_pattern: false,
+    output_percent: parseFloat(document.getElementById('inp-power').value),
+    pwm_frequency_hz: parseFloat(document.getElementById('inp-freq').value),
+    duty_cycle_percent: parseFloat(document.getElementById('inp-duty').value),
+    waveform_slot: parseInt(document.getElementById('inp-wave').value, 10),
+    scan_width_mm: parseFloat(document.getElementById('inp-width').value)
+  };
+  updateUiStatus(await (await api('/api/bwt_params', { method: 'POST', body: JSON.stringify(body) })).json());
+  if (waypoints.length) buildRobotVisuals(waypoints[animIdx % waypoints.length]);
+}
+
+async function sendApprove() { updateUiStatus(await (await api('/api/approve', { method: 'POST', body: '{}' })).json()); }
+async function sendDecline() { updateUiStatus(await (await api('/api/decline', { method: 'POST', body: '{}' })).json()); }
+async function sendStop()    { updateUiStatus(await (await api('/api/stop',    { method: 'POST', body: '{}' })).json()); }
+
+function renderCalibOverlay(cal) {
+  document.getElementById('cal-poses').textContent = `${cal.captured_poses} / 8`;
+  document.getElementById('cal-rms').textContent   = cal.solved ? `${cal.rms_residual_mm.toFixed(3)} mm` : '--';
+  document.getElementById('cal-xyz').textContent   = cal.solved ? cal.est_xyz_mm.map(v => v.toFixed(1)).join(', ') : '--';
+  document.getElementById('cal-gt').textContent    = cal.solved ? `${cal.gt_trans_err_mm.toFixed(2)}mm / ${cal.gt_rot_err_deg.toFixed(2)}°` : '--';
+  document.getElementById('btn-cal-save').disabled = !cal.solved;
+
+  const p = [], c = [];
+  for (const f of (cal.frustums || [])) {
+    p.push(...f.origin, ...f.tip); c.push(1.0, 0.85, 0.2, 0.1, 0.95, 0.95);
+    for (const b of (cal.bosses_base || [])) {
+      p.push(...f.origin, ...b); c.push(0.25, 0.45, 0.75, 0.25, 0.9, 0.45);
+    }
+  }
+  uploadUnlit(calibBuf, p, c);
+}
+async function refreshCalibStatus() { renderCalibOverlay(await (await api('/api/calib/status')).json()); }
+async function calibStep() {
+  const cal = await (await api('/api/calib/capture_step', { method: 'POST', body: '{}' })).json();
+  await syncAll(); pathBuf.count = 0; renderCalibOverlay(cal);
+}
+async function calibAuto() {
+  const cal = await (await api('/api/calib/run_auto', { method: 'POST', body: '{}' })).json();
+  await syncAll(); pathBuf.count = 0; renderCalibOverlay(cal);
+}
+async function calibReset() { renderCalibOverlay(await (await api('/api/calib/reset', { method: 'POST', body: '{}' })).json()); }
+async function calibCommit() {
+  renderCalibOverlay(await (await api('/api/calib/commit', { method: 'POST', body: '{}' })).json());
+  await syncConfig();
+}
+
+async function saveCellConfig() {
+  const body = {
+    robot_id: document.getElementById('cfg-robot').value,
+    focal_standoff_m: parseFloat(document.getElementById('cfg-focus').value),
+    table_z_m: parseFloat(document.getElementById('cfg-table').value)
+  };
+  await api('/api/config', { method: 'POST', body: JSON.stringify(body) });
+  await syncConfig();
+  await syncAll();
+}
+
+(async () => { await syncConfig(); await loadScene(); })();
+</script>
+</body>
+</html>

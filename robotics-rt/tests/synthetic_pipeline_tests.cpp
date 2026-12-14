@@ -1,0 +1,364 @@
+#include "../include/math3d.hpp"
+#include "../include/calibration_solver.hpp"
+#include "../include/ur12_kinematics_collision.hpp"
+#include "../include/segmentation_and_planner.hpp"
+#include "../include/bwt_safety_fsm.hpp"
+#include <cstdio>
+#include <cstdlib>
+#include <chrono>
+#include <filesystem>
+#include <regex>
+
+namespace fs = std::filesystem;
+using namespace bigboi;
+
+// Minimal JSON array parser for 16-element row-major 4x4 matrices in test sidecars
+static Mat4 parseJsonMat4(const std::string& jsonText, const std::string& key) {
+    size_t kPos = jsonText.find("\"" + key + "\"");
+    if (kPos == std::string::npos) throw std::runtime_error("Missing key: " + key);
+    size_t openBr = jsonText.find('[', kPos);
+    size_t closeBr = jsonText.find(']', openBr);
+    std::string sub = jsonText.substr(openBr + 1, closeBr - openBr - 1);
+    Mat4 T{};
+    std::stringstream ss(sub);
+    for (int i = 0; i < 16; ++i) {
+        std::string item;
+        if (!std::getline(ss, item, ',')) break;
+        T.m[size_t(i)] = std::stod(item);
+    }
+    return T;
+}
+
+static std::string readFileStr(const std::string& path) {
+    std::ifstream ifs(path);
+    return std::string((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+}
+
+int main(int argc, char** argv) {
+    std::string testDataDir = "test_data";
+    std::string liveMiracoPly = "";
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--test-data") == 0 && i + 1 < argc) testDataDir = argv[++i];
+        else if (std::strcmp(argv[i], "--live-ply") == 0 && i + 1 < argc) liveMiracoPly = argv[++i];
+    }
+
+    int totalTests = 0;
+    int passedTests = 0;
+    auto check = [&](bool cond, const char* name, const std::string& detail) {
+        totalTests++;
+        if (cond) {
+            passedTests++;
+            std::printf("  [PASS] %-46s | %s\n", name, detail.c_str());
+        } else {
+            std::printf("  [FAIL] %-46s | %s\n", name, detail.c_str());
+        }
+    };
+
+    std::printf("================================================================================\n");
+    std::printf("  Big-Boi-Laser Modular Synthetic & Hardware-Grounded Verification Suite\n");
+    std::printf("================================================================================\n\n");
+
+    // -------------------------------------------------------------------------
+    // MODULE A: 8-Pose Eye-in-Hand Calibration Solver Verification
+    // -------------------------------------------------------------------------
+    std::printf("--- [Module A] 8-Pose Eye-in-Hand Calibration Solver ---\n");
+    {
+        std::string calDir = testDataDir + "/05_calib_8pose";
+        std::string gtJson = readFileStr(calDir + "/ground_truth_calib.json");
+        Mat4 T_flange_scanner_gt = parseJsonMat4(gtJson, "T_flange_scanner_gt");
+
+        const std::array<Vec3, 4> baseBosses{{
+            {0.50, -0.09, -0.53 + 0.025},
+            {0.70, -0.08, -0.53 + 0.035},
+            {0.68, +0.10, -0.53 + 0.045},
+            {0.52, +0.07, -0.53 + 0.055}
+        }};
+
+        std::vector<Mat4> flangePoses;
+        std::vector<std::array<Vec3, 4>> obsCentroids;
+        for (int p = 0; p < 8; ++p) {
+            char pbuf[64], sbuf[64];
+            std::snprintf(pbuf, sizeof(pbuf), "/pose_%02d.json", p);
+            std::snprintf(sbuf, sizeof(sbuf), "/scan_%02d.ply", p);
+            flangePoses.push_back(parseJsonMat4(readFileStr(calDir + pbuf), "T_base_flange"));
+            std::vector<PlyVertexRGBA> scan;
+            loadBinaryPly(calDir + sbuf, scan);
+            obsCentroids.push_back(RigidRegistrationSolver::extractBossCentroidsInScanner(scan));
+        }
+
+        Mat4 T_est = RigidRegistrationSolver::solveEyeInHandMultiPose(flangePoses, obsCentroids, baseBosses);
+        double transErrMm = (T_est.translation() - T_flange_scanner_gt.translation()).norm() * 1000.0;
+        double rotErrDeg  = Mat4::rotationErrorDeg(T_est, T_flange_scanner_gt);
+
+        char msg[128];
+        std::snprintf(msg, sizeof(msg), "trans_err=%.4f mm (<0.20mm), rot_err=%.5f deg (<0.05deg)", transErrMm, rotErrDeg);
+        check(transErrMm < 0.20 && rotErrDeg < 0.05, "Eye-in-Hand 8-Pose Recovery Accuracy", msg);
+    }
+
+    // -------------------------------------------------------------------------
+    // MODULE B & C: Segmentation, Hole/Shadow Void Gating, UR12e IK & Collision
+    // -------------------------------------------------------------------------
+    std::printf("\n--- [Module B & C] Surface Segmentation, Void Gating, UR12e IK & Collision ---\n");
+    struct SceneExpectation {
+        std::string folder;
+        bool expectApprove;
+        bool checkHoleAvoidance;
+    };
+    const std::vector<SceneExpectation> scenes = {
+        {"01_flat_coupon",     true,  false},
+        {"02_stepped_bracket", true,  true },
+        {"03_curved_panel",    true,  false},
+        {"04a_pocket_safe",    true,  false},
+        {"04b_collision_trap", false, false}
+    };
+
+    for (const auto& sc : scenes) {
+        std::string dir = testDataDir + "/" + sc.folder;
+        std::string meta = readFileStr(dir + "/" + sc.folder + "_capture_pose.json");
+        Mat4 T_bf = parseJsonMat4(meta, "T_base_flange");
+        Mat4 T_fs = parseJsonMat4(meta, "T_flange_scanner");
+        Mat4 T_fl = parseJsonMat4(meta, "T_flange_laser");
+
+        std::vector<PlyVertexRGBA> scan;
+        loadBinaryPly(dir + "/" + sc.folder + "_scanner.ply", scan);
+
+        auto t0 = std::chrono::steady_clock::now();
+        PlanningReport rep = SurfaceSegmentationAndPlanner::runPipeline(scan, T_bf, T_fs, T_fl, -0.55);
+        double elapsedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+        char msg[256];
+        std::snprintf(msg, sizeof(msg),
+            "rust=%zu pts, passes=%d, wpts=%zu/%zu (masked=%zu), clear=%.1fmm, fault=%s (%.1f ms)",
+            rep.targetRustPoints, rep.passCount, rep.approvedWaypoints, rep.candidateWaypoints,
+            rep.voidMaskedWaypoints, rep.minObstacleClearanceMm, rep.firstFaultReason.c_str(), elapsedMs);
+
+        bool verdictOk = (rep.allWaypointsApproved == sc.expectApprove);
+        check(verdictOk, ("Pipeline Gate: " + sc.folder).c_str(), msg);
+
+        if (sc.checkHoleAvoidance) {
+            // Assert zero emitted waypoints fall inside either 25mm through-hole at (0.68, -0.29) or (0.68, -0.15)!
+            bool anyInHole = false;
+            double minHoleDistMm = 1e9;
+            for (const auto& wp : rep.trajectory) {
+                double d1 = std::hypot(wp.surfacePt.x - 0.68, wp.surfacePt.y - (-0.29));
+                double d2 = std::hypot(wp.surfacePt.x - 0.68, wp.surfacePt.y - (-0.15));
+                minHoleDistMm = std::min(minHoleDistMm, std::min(d1, d2) * 1000.0);
+                if (d1 < 0.023 || d2 < 0.023) anyInHole = true;
+            }
+            char hmsg[128];
+            std::snprintf(hmsg, sizeof(hmsg), "masked_voids=%zu, min_dist_to_hole_center=%.1f mm (>=25mm radius)",
+                rep.voidMaskedWaypoints, minHoleDistMm);
+            check(!anyInHole && rep.voidMaskedWaypoints > 0, "Through-Hole Void Suppression (02_bracket)", hmsg);
+        }
+    }
+
+    // Optional check on real captured MIRACO UVC cloud (Module 1 cross-check!)
+    if (!liveMiracoPly.empty() && fs::exists(liveMiracoPly)) {
+        std::vector<PlyVertexRGBA> realCloud;
+        bool loaded = loadBinaryPly(liveMiracoPly, realCloud);
+        char lmsg[128];
+        std::snprintf(lmsg, sizeof(lmsg), "loaded %zu real MIRACO UVC vertices (28-byte RGBA meters)", realCloud.size());
+        check(loaded && realCloud.size() > 100000, "Live MIRACO UVC PLY Cross-Module Load", lmsg);
+    }
+
+    // -------------------------------------------------------------------------
+    // MODULE D: BWT / FWH30-D10C BLE Safety FSM, Split Frames & Stop Preemption
+    // -------------------------------------------------------------------------
+    std::printf("\n--- [Module D] BWT BLE Protocol, Split-Frame Reassembly & Stop Preemption ---\n");
+    {
+        BwtLaserSafetyController ctrl(false);
+        auto chunks = BwtLaserSafetyController::chunkBleFrame("WCPR 85.5000000");
+        bool chunkLimitOk = !chunks.empty() && chunks[0].size() <= 14;
+        check(chunkLimitOk, "BLE 14-Byte Max Write Chunking", "chunks=" + std::to_string(chunks.size()) + ", first_len=" + std::to_string(chunks[0].size()));
+
+        auto r1 = ctrl.feedBleRxFragment("BWT");
+        auto r2 = ctrl.feedBleRxFragment("LASER\r\nREN 0\r");
+        auto r3 = ctrl.feedBleRxFragment("\n");
+        bool fragOk = r1.empty() && r2.size() == 1 && r2[0] == "BWTLASER" && r3.size() == 1 && r3[0] == "REN 0";
+        check(fragOk, "BLE Split-Notification Frame Reassembly", "reassembled ['BWTLASER', 'REN 0'] across 3 fragments");
+
+        bool idOk = ctrl.connectAndVerifyIdentity("BWTLASER");
+        std::string err;
+        // Reject duty_cycle_percent = 100% (must enforce conservative 1..99% cap!)
+        bool rejected100 = !ctrl.enqueueCommand({BwtCommandKind::ApplyParameters, {{"duty_cycle_percent", 100.0}}, 0}, err);
+        check(idOk && rejected100, "Conservative 1-99% Duty Cycle Guard", "rejected WCDC 100 -> " + err);
+
+        // Queue two config writes, then fire RequestStop -> assert queue flushed & Stop at front!
+        ctrl.enqueueCommand({BwtCommandKind::ApplyParameters, {{"output_percent", 40.0}}, 0}, err);
+        ctrl.enqueueCommand({BwtCommandKind::ApplyParameters, {{"pwm_frequency_hz", 2000.0}}, 0}, err);
+        ctrl.enqueueCommand({BwtCommandKind::RequestStop, {}, 0}, err);
+        bool stopPreempted = (ctrl.pendingQueue().size() == 1) &&
+                             (ctrl.pendingQueue().front().kind == BwtCommandKind::RequestStop);
+        check(stopPreempted, "Preemptive WEN N Stop Purges Config Queue", "queue_len=1, front=RequestStop");
+
+        // Simulate BLE drop -> MUST preserve OutputState::UNKNOWN (never claim OFF!)
+        ctrl.onCommunicationLost();
+        check(ctrl.outputState() == OutputState::UNKNOWN && ctrl.state() == LaserSafetyState::CommunicationLost,
+              "Fail-Closed Uncertainty on BLE Drop", "state=CommunicationLost, OutputState=UNKNOWN");
+    }
+
+    // -------------------------------------------------------------------------
+    // MODULE E: Config-Driven Multi-Robot Profiles & RelFar F800mm Standoff
+    // -------------------------------------------------------------------------
+    std::printf("\n--- [Module E] Config-Driven Multi-Robot & RelFar FWH20 (F800mm) ---\n");
+    {
+        CellConfig cfg = CellConfig::defaults();
+        Vec3 pt{0.58, 0.0, -0.45}, nrm{0.0, 0.0, 1.0};
+        std::vector<Vec3> noObs;
+
+        auto vUr20 = Ur12eKinematicsAndCollision::verifyPoseAndClearance(
+            pt, nrm, cfg.T_flange_laser(), cfg.T_flange_scanner(), noObs, -0.55,
+            UrJoints{}, 0.800, cfg.robots["ur20"]);
+        check(vUr20.approved(), "Config Swap -> UR20 (1750mm) @ F800mm Standoff", "approved=1, family=ur");
+
+        auto vKuka = Ur12eKinematicsAndCollision::verifyPoseAndClearance(
+            pt, nrm, cfg.T_flange_laser(), cfg.T_flange_scanner(), noObs, -0.55,
+            UrJoints{}, 0.800, cfg.robots["kuka_kr10_r1420"]);
+        check(vKuka.approved(), "Config Swap -> Generic 6-DOF KUKA KR10 @ F800mm", "approved=1, family=generic_6dof (Jacobian DLS)");
+    }
+
+    // -------------------------------------------------------------------------
+    // MODULE F: Smart Guess Galvo Pattern Classifier (RelFar Waveforms 0..8)
+    // -------------------------------------------------------------------------
+    std::printf("\n--- [Module F] Smart Guess Galvo Pattern Classifier (RelFar Waveforms 0..8) ---\n");
+    {
+        struct PatternExpect { const char* scene; int expectedSlot; const char* desc; };
+        const PatternExpect pTests[] = {
+            {"01_flat_coupon",     4, "Flat Plate -> 4: Rect-Hatch"},
+            {"02_stepped_bracket", 3, "Bevel + Holes -> 3: Fill-Disc"},
+            {"03_curved_panel",    5, "Curved Dome -> 5: Circ-Hatch"},
+            {"04a_pocket_safe",    6, "Narrow Strip -> 6: Sine-Wave"}
+        };
+        for (const auto& pt : pTests) {
+            std::string dir = testDataDir + "/" + pt.scene;
+            std::string meta = readFileStr(dir + "/" + pt.scene + "_capture_pose.json");
+            std::vector<PlyVertexRGBA> scan;
+            loadBinaryPly(dir + "/" + pt.scene + "_scanner.ply", scan);
+            PlanningReport r = SurfaceSegmentationAndPlanner::runPipeline(
+                scan, parseJsonMat4(meta, "T_base_flange"),
+                parseJsonMat4(meta, "T_flange_scanner"),
+                parseJsonMat4(meta, "T_flange_laser"),
+                -0.55, 0.085, 0.015, 0.800, RobotProfile{}, true);
+            check(r.smartPattern.waveformSlot == pt.expectedSlot,
+                  (std::string("Smart Guess: ") + pt.desc).c_str(),
+                  r.smartPattern.rationale);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // MODULE G: Daylight IR-Washout Completion & Low-Light 850nm IR Modes
+    // -------------------------------------------------------------------------
+    std::printf("\n--- [Module G] Daylight IR-Washout & Low-Light Mixed-Domain Perception ---\n");
+    {
+        std::string dir = testDataDir + "/02_stepped_bracket";
+        std::string meta = readFileStr(dir + "/02_stepped_bracket_capture_pose.json");
+        Mat4 T_bf = parseJsonMat4(meta, "T_base_flange");
+        Mat4 T_fs = parseJsonMat4(meta, "T_flange_scanner");
+        Mat4 T_fl = parseJsonMat4(meta, "T_flange_laser");
+        std::vector<PlyVertexRGBA> orig;
+        loadBinaryPly(dir + "/02_stepped_bracket_scanner.ply", orig);
+
+        // 1. Simulate harsh 60,000-lux daylight: spatial 6-8mm structured-IR washout blobs + IR saturation (a=250)
+        std::vector<PlyVertexRGBA> sunScan;
+        for (size_t i = 0; i < orig.size(); ++i) {
+            auto v = orig[i];
+            if (std::sin(double(v.x) * 380.0) * std::cos(double(v.y) * 380.0) > 0.35) continue;
+            v.a = 250;
+            sunScan.push_back(v);
+        }
+        PlanningReport sunRep = SurfaceSegmentationAndPlanner::runPipeline(
+            sunScan, T_bf, T_fs, T_fl, -0.55, 0.025, 0.015, 0.800, RobotProfile{}, true, PerceptionDomain::AutoAdaptive);
+        bool holeSafeInSun = true;
+        for (const auto& wp : sunRep.trajectory) {
+            if (std::hypot(wp.surfacePt.x - 0.68, wp.surfacePt.y - (-0.29)) < 0.023) holeSafeInSun = false;
+        }
+        check(sunRep.lighting.activeDomain == PerceptionDomain::MixedSparseDepthRgb &&
+              sunRep.lighting.infilledCells > 0 && sunRep.allWaypointsApproved && holeSafeInSun,
+              "Daylight IR-Washout -> Mixed Sparse-Z+RGB Completion",
+              "domain=MIXED_SPARSE_Z_RGB, infilled=" + std::to_string(sunRep.lighting.infilledCells) +
+              ", wpts=" + std::to_string(sunRep.approvedWaypoints) + ", hole_safe=1");
+
+        // 2. Simulate <8 lux low-light bay: 88% RGB attenuation, 850nm Active-IR intact
+        std::vector<PlyVertexRGBA> darkScan = orig;
+        for (auto& v : darkScan) {
+            v.r = uint8_t(std::max(3, int(v.r * 0.12)));
+            v.g = uint8_t(std::max(2, int(v.g * 0.12)));
+            v.b = uint8_t(std::max(2, int(v.b * 0.12)));
+        }
+        PlanningReport darkRep = SurfaceSegmentationAndPlanner::runPipeline(
+            darkScan, T_bf, T_fs, T_fl, -0.55, 0.025, 0.015, 0.800, RobotProfile{}, true, PerceptionDomain::AutoAdaptive);
+        check(darkRep.lighting.activeDomain == PerceptionDomain::LowLightActiveIr &&
+              darkRep.targetRustPoints > 5000 && darkRep.allWaypointsApproved,
+              "Low-Light (<8 lux) -> 850nm Active-IR Segmentation",
+              "domain=LOW_LIGHT_ACTIVE_IR, rust_pts=" + std::to_string(darkRep.targetRustPoints) +
+              ", luma=" + std::to_string(int(darkRep.lighting.rgbLumaMean)));
+    }
+
+    // -------------------------------------------------------------------------
+    // MODULE H: Grease, Dirt & Grime + Threshold, Buffer & Moddable Boundary
+    // -------------------------------------------------------------------------
+    std::printf("\n--- [Module H] Grease, Dirt & Grime + Threshold, Buffer & Moddable Boundary ---\n");
+    {
+        std::string dir = testDataDir + "/06_grease_grime_housing";
+        std::string meta = readFileStr(dir + "/06_grease_grime_housing_capture_pose.json");
+        Mat4 T_bf = parseJsonMat4(meta, "T_base_flange");
+        Mat4 T_fs = parseJsonMat4(meta, "T_flange_scanner");
+        Mat4 T_fl = parseJsonMat4(meta, "T_flange_laser");
+        std::vector<PlyVertexRGBA> hScan;
+        loadBinaryPly(dir + "/06_grease_grime_housing_scanner.ply", hScan);
+
+        // 1. Detect all 3 classes (Rust + Grease + Grime) with default 45% threshold & +8mm buffer
+        ContaminantFilterConfig fAll{};
+        PlanningReport rAll = SurfaceSegmentationAndPlanner::runPipeline(
+            hScan, T_bf, T_fs, T_fl, -0.55, 0.035, 0.015, 0.800, RobotProfile{}, true, PerceptionDomain::AutoAdaptive, fAll);
+        check(rAll.rustClassPoints > 1500 && rAll.greaseClassPoints > 1500 && rAll.grimeClassPoints > 1500 && rAll.allWaypointsApproved,
+              "Multi-Class Detection (Rust + Grease + Grime)",
+              "rust=" + std::to_string(rAll.rustClassPoints) + ", grease=" + std::to_string(rAll.greaseClassPoints) +
+              ", grime=" + std::to_string(rAll.grimeClassPoints));
+
+        // 2. Isolate Grease ONLY + +14mm buffer -> verify Spiral-Star (8) & 50mm bearing bore stays 100% protected!
+        ContaminantFilterConfig fGreaseHi{};
+        fGreaseHi.enabledMask  = CONTAM_GREASE;
+        fGreaseHi.thresholdPct = 55.0;
+        fGreaseHi.bufferMm     = 14.0;
+        PlanningReport rGrsHi = SurfaceSegmentationAndPlanner::runPipeline(
+            hScan, T_bf, T_fs, T_fl, -0.55, 0.035, 0.015, 0.800, RobotProfile{}, true, PerceptionDomain::AutoAdaptive, fGreaseHi);
+        bool boreSafe = true;
+        for (const auto& wp : rGrsHi.trajectory) {
+            if (std::hypot(wp.surfacePt.x - 0.64, wp.surfacePt.y - (-0.16)) < 0.024) boreSafe = false;
+        }
+        check(rGrsHi.rustClassPoints == 0 && rGrsHi.grimeClassPoints == 0 && rGrsHi.greaseClassPoints > 1000 &&
+              rGrsHi.smartPattern.waveformSlot == 8 && rGrsHi.bufferCellsAdded > 20 && boreSafe,
+              "Grease-Only Filter + 14mm Hole-Safe Buffer + Spiral",
+              "wave=" + rGrsHi.smartPattern.waveformName + ", buf_cells=" + std::to_string(rGrsHi.bufferCellsAdded) + ", bore_safe=1");
+
+        // 3. Lower user Threshold (55% -> 20%) -> catches thin outer oil halo!
+        ContaminantFilterConfig fGreaseLo = fGreaseHi;
+        fGreaseLo.thresholdPct = 20.0;
+        PlanningReport rGrsLo = SurfaceSegmentationAndPlanner::runPipeline(
+            hScan, T_bf, T_fs, T_fl, -0.55, 0.035, 0.015, 0.800, RobotProfile{}, true, PerceptionDomain::AutoAdaptive, fGreaseLo);
+        check(rGrsLo.greaseClassPoints > rGrsHi.greaseClassPoints + 500,
+              "User Threshold Sensitivity (55% -> 20% Oil Halo)",
+              "pts@55%=" + std::to_string(rGrsHi.greaseClassPoints) + " -> pts@20%=" + std::to_string(rGrsLo.greaseClassPoints));
+
+        // 4. Moddable ROI Boundary Fence -> crop strictly to right-side Grime lobe y in [-0.08, +0.05]
+        ContaminantFilterConfig fCrop{};
+        fCrop.customBoundary = true;
+        fCrop.boundMinX = 0.58; fCrop.boundMaxX = 0.75;
+        fCrop.boundMinY = -0.08; fCrop.boundMaxY = 0.05;
+        PlanningReport rCrop = SurfaceSegmentationAndPlanner::runPipeline(
+            hScan, T_bf, T_fs, T_fl, -0.55, 0.035, 0.015, 0.800, RobotProfile{}, true, PerceptionDomain::AutoAdaptive, fCrop);
+        bool allInFence = !rCrop.trajectory.empty();
+        for (const auto& wp : rCrop.trajectory) {
+            if (wp.surfacePt.y < -0.085 || wp.surfacePt.y > 0.055) allInFence = false;
+        }
+        check(allInFence && rCrop.grimeClassPoints > 1500 && rCrop.rustClassPoints == 0,
+              "Moddable Boundary Crop Isolates Target Zone",
+              "grime=" + std::to_string(rCrop.grimeClassPoints) + ", rust=0, wpts=" + std::to_string(rCrop.approvedWaypoints));
+    }
+
+    std::printf("\n================================================================================\n");
+    std::printf("  SUMMARY: %d / %d modular assertions PASSED\n", passedTests, totalTests);
+    std::printf("================================================================================\n");
+    return (passedTests == totalTests) ? 0 : 1;
+}

@@ -1,0 +1,968 @@
+#define _CRT_SECURE_NO_WARNINGS
+#ifdef _WIN32
+  #ifndef NOMINMAX
+    #define NOMINMAX
+  #endif
+  #ifndef WIN32_LEAN_AND_MEAN
+    #define WIN32_LEAN_AND_MEAN
+  #endif
+  #include <winsock2.h>
+  #include <ws2tcpip.h>
+  #include <windows.h>
+  #pragma comment(lib, "ws2_32.lib")
+  using sock_t = SOCKET;
+  static void closeSock(sock_t s) { closesocket(s); }
+#else
+  #include <sys/socket.h>
+  #include <netinet/in.h>
+  #include <arpa/inet.h>
+  #include <unistd.h>
+  #include <sys/wait.h>
+  using sock_t = int;
+  constexpr sock_t INVALID_SOCKET = -1;
+  static void closeSock(sock_t s) { close(s); }
+#endif
+
+#include "../../include/math3d.hpp"
+#include "../../include/debug_logger.hpp"
+#include "../../include/cell_config.hpp"
+#include "../../include/calibration_solver.hpp"
+#include "../../include/ur12_kinematics_collision.hpp"
+#include "../../include/segmentation_and_planner.hpp"
+#include "../../include/bwt_safety_fsm.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+#include <mutex>
+#include <chrono>
+#include <random>
+#include <filesystem>
+#include <sstream>
+#include <iomanip>
+
+namespace fs = std::filesystem;
+using namespace bigboi;
+
+static std::string readFileBytes(const std::string& path) {
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) return "";
+    return std::string((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+}
+
+static Mat4 parseJsonMat4(const std::string& jsonText, const std::string& key) {
+    size_t kPos = jsonText.find("\"" + key + "\"");
+    if (kPos == std::string::npos) return Mat4::identity();
+    size_t openBr = jsonText.find('[', kPos);
+    size_t closeBr = jsonText.find(']', openBr);
+    if (openBr == std::string::npos || closeBr == std::string::npos) return Mat4::identity();
+    std::string sub = jsonText.substr(openBr + 1, closeBr - openBr - 1);
+    Mat4 T{};
+    std::stringstream ss(sub);
+    for (int i = 0; i < 16; ++i) {
+        std::string item;
+        if (!std::getline(ss, item, ',')) break;
+        T.m[size_t(i)] = std::stod(item);
+    }
+    return T;
+}
+
+static double extractJsonNum(const std::string& body, const std::string& key, double defVal) {
+    size_t kPos = body.find("\"" + key + "\"");
+    if (kPos == std::string::npos) return defVal;
+    size_t col = body.find(':', kPos);
+    if (col == std::string::npos) return defVal;
+    try { return std::stod(body.substr(col + 1)); } catch (...) { return defVal; }
+}
+
+static bool extractJsonBool(const std::string& body, const std::string& key, bool defVal) {
+    size_t kPos = body.find("\"" + key + "\"");
+    if (kPos == std::string::npos) return defVal;
+    size_t col = body.find(':', kPos);
+    if (col == std::string::npos) return defVal;
+    std::string tail = body.substr(col + 1, 12);
+    if (tail.find("true") != std::string::npos) return true;
+    if (tail.find("false") != std::string::npos) return false;
+    return defVal;
+}
+
+static std::string extractJsonStr(const std::string& body, const std::string& key, const std::string& defVal) {
+    size_t kPos = body.find("\"" + key + "\"");
+    if (kPos == std::string::npos) return defVal;
+    size_t col = body.find(':', kPos);
+    size_t q1  = body.find('"', col + 1);
+    size_t q2  = body.find('"', q1 + 1);
+    if (q1 == std::string::npos || q2 == std::string::npos) return defVal;
+    return body.substr(q1 + 1, q2 - q1 - 1);
+}
+
+static bool constantTimeEq(const std::string& a, const std::string& b) {
+    if (a.size() != b.size() || a.empty()) return false;
+    unsigned char diff = 0;
+    for (size_t i = 0; i < a.size(); ++i) diff |= (unsigned char)(a[i] ^ b[i]);
+    return diff == 0;
+}
+
+// Direct OS process spawn (eliminates Windows cmd.exe /c multi-quote stripping bug!)
+static bool runMiracoCaptureProcess(const std::string& exePath, const std::string& outDir,
+                                    int& exitCodeOut, double& elapsedMsOut, std::string& outputOut)
+{
+    auto t0 = std::chrono::steady_clock::now();
+    exitCodeOut = -1;
+    outputOut.clear();
+
+#ifdef _WIN32
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE hRead = nullptr, hWrite = nullptr;
+    if (!CreatePipe(&hRead, &hWrite, &sa, 0)) {
+        outputOut = "CreatePipe failed";
+        return false;
+    }
+    SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOA si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = hWrite;
+    si.hStdError  = hWrite;
+    PROCESS_INFORMATION pi{};
+
+    std::string winExe = exePath;
+    std::string winDir = outDir;
+    for (char& c : winExe) if (c == '/') c = '\\';
+    for (char& c : winDir) if (c == '/') c = '\\';
+    std::string cmdLine = "\"" + winExe + "\" \"" + winDir + "\"";
+    std::vector<char> mutableCmd(cmdLine.begin(), cmdLine.end());
+    mutableCmd.push_back('\0');
+
+    BOOL started = CreateProcessA(
+        winExe.c_str(), mutableCmd.data(), nullptr, nullptr, TRUE,
+        CREATE_NO_WINDOW, nullptr, winDir.c_str(), &si, &pi);
+    CloseHandle(hWrite);
+
+    if (!started) {
+        DWORD err = GetLastError();
+        CloseHandle(hRead);
+        outputOut = "CreateProcessA failed (err=" + std::to_string(err) + ")";
+        elapsedMsOut = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        return false;
+    }
+
+    char buf[1024];
+    DWORD bytesRead = 0;
+    while (ReadFile(hRead, buf, sizeof(buf) - 1, &bytesRead, nullptr) && bytesRead > 0) {
+        buf[bytesRead] = '\0';
+        outputOut.append(buf, bytesRead);
+    }
+    CloseHandle(hRead);
+
+    DWORD waitRes = WaitForSingleObject(pi.hProcess, 12000);
+    if (waitRes == WAIT_TIMEOUT) {
+        TerminateProcess(pi.hProcess, 99);
+        outputOut += " [TIMEOUT 12s]";
+        exitCodeOut = 99;
+    } else {
+        DWORD ec = 0;
+        GetExitCodeProcess(pi.hProcess, &ec);
+        exitCodeOut = int(ec);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    elapsedMsOut = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return (exitCodeOut == 0);
+#else
+    std::string cmd = "\"" + exePath + "\" \"" + outDir + "\" 2>&1";
+    FILE* pipe = popen(cmd.c_str(), "r");
+    if (!pipe) { outputOut = "popen failed"; return false; }
+    char buf[512];
+    while (fgets(buf, sizeof(buf), pipe)) outputOut += buf;
+    int st = pclose(pipe);
+    exitCodeOut = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    elapsedMsOut = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return (exitCodeOut == 0);
+#endif
+}
+
+struct CalibSession {
+    static constexpr std::array<Vec3, 4> kBaseBosses{{
+        {0.50, -0.09, -0.53 + 0.025},
+        {0.70, -0.08, -0.53 + 0.035},
+        {0.68, +0.10, -0.53 + 0.045},
+        {0.52, +0.07, -0.53 + 0.055}
+    }};
+
+    std::vector<Mat4> capturedFlangePoses;
+    std::vector<std::array<Vec3, 4>> capturedScannerBosses;
+    bool solved = false;
+    Mat4 T_flange_scanner_est = Mat4::identity();
+    double rmsResidualMm = 0.0;
+    double gtTransErrMm = 0.0;
+    double gtRotErrDeg = 0.0;
+
+    void reset() {
+        capturedFlangePoses.clear();
+        capturedScannerBosses.clear();
+        solved = false;
+        rmsResidualMm = 0.0;
+    }
+
+    void recomputeSolve(const Mat4* gtOptional = nullptr) {
+        if (capturedFlangePoses.empty()) { solved = false; return; }
+        T_flange_scanner_est = RigidRegistrationSolver::solveEyeInHandMultiPose(
+            capturedFlangePoses, capturedScannerBosses, kBaseBosses);
+        solved = true;
+
+        double sqSum = 0.0;
+        size_t cnt = 0;
+        for (size_t k = 0; k < capturedFlangePoses.size(); ++k) {
+            Mat4 T_bs = capturedFlangePoses[k] * T_flange_scanner_est;
+            for (size_t j = 0; j < 4; ++j) {
+                Vec3 pred = T_bs.transformPoint(capturedScannerBosses[k][j]);
+                double err = (pred - kBaseBosses[j]).norm() * 1000.0;
+                sqSum += err * err;
+                cnt++;
+            }
+        }
+        rmsResidualMm = (cnt > 0) ? std::sqrt(sqSum / double(cnt)) : 0.0;
+        if (gtOptional) {
+            gtTransErrMm = (T_flange_scanner_est.translation() - gtOptional->translation()).norm() * 1000.0;
+            gtRotErrDeg  = Mat4::rotationErrorDeg(T_flange_scanner_est, *gtOptional);
+        }
+    }
+};
+
+struct OperatorSessionState {
+    std::mutex mtx;
+    std::string repoRoot;
+    std::string configPath;
+    std::string testDataDir;
+    std::string webUiPath;
+    std::string scannerBenchDir;
+    std::string livePlyPath;
+    std::string miracoExePath;
+
+    CellConfig cfg;
+    CalibSession calib;
+
+    std::string currentScene = "06_grease_grime_housing";
+    double currentSwathMm = 85.0;
+    bool smartPatternEnabled = true;
+    int activeWaveformSlot = 3;
+    double activeScanWidthMm = 25.0;
+    PerceptionDomain requestedDomain = PerceptionDomain::AutoAdaptive;
+    std::string simEnvMode = "normal"; // normal, daylight_washout, low_light
+    ContaminantFilterConfig contamFilter{};
+    std::vector<uint8_t> perPointClass;
+
+    std::string fsmState = "READY";
+    double computeMs = 0.0;
+    std::string lastMiracoStatus = "IDLE";
+    double lastMiracoMs = 0.0;
+
+    Mat4 T_bf = Mat4::identity();
+    Mat4 T_fs = Mat4::identity();
+    Mat4 T_fl = Mat4::identity();
+
+    std::vector<PlyVertexRGBA> rawScan;
+    std::vector<float> downsampledBaseBuffer; // 11 floats per pt: x,y,z, nx,ny,nz, r,g,b, ir8, contamClass
+    PlanningReport plan;
+    BwtLaserSafetyController bwt{false};
+
+    void init() {
+        cfg = CellConfig::loadFromFile(configPath);
+        T_fs = cfg.T_flange_scanner();
+        T_fl = cfg.T_flange_laser();
+        bwt.connectAndVerifyIdentity("BWTLASER");
+
+        BB_LOG_INFO("SYS", "Loaded config=" + configPath + " activeRobot=" + cfg.activeRobotId +
+            " standoff=" + std::to_string(cfg.laser.focalStandoffM) + "m");
+        BB_LOG_DEBUG("SYS", "Paths: miracoExe=" + miracoExePath +
+            " (exists=" + (fs::exists(miracoExePath) ? "true" : "false") +
+            "), livePly=" + livePlyPath + " (exists=" + (fs::exists(livePlyPath) ? "true" : "false") + ")");
+    }
+
+    void applySimulatedLightingPerturbation(std::vector<PlyVertexRGBA>& cloud) {
+        if (simEnvMode == "normal" || cloud.empty()) return;
+        std::mt19937 rng(424242);
+        if (simEnvMode == "daylight_washout") {
+            // Simulate harsh 60,000-lux bay sunlight: ~7mm spatial IR speckle washout blobs + IR saturation (a=250)
+            std::vector<PlyVertexRGBA> surviving;
+            surviving.reserve(cloud.size() * 2 / 3);
+            for (auto v : cloud) {
+                double blob = std::sin(double(v.x) * 380.0) * std::cos(double(v.y) * 380.0);
+                if (blob > 0.35) continue; // Spatial 6-8mm structured-IR correlation dropout patch!
+                v.r = uint8_t(std::min(255, int(v.r * 1.12 + 12)));
+                v.g = uint8_t(std::min(255, int(v.g * 1.12 + 12)));
+                v.b = uint8_t(std::min(255, int(v.b * 1.12 + 12)));
+                v.a = 250; // Saturated IR channel!
+                surviving.push_back(v);
+            }
+            cloud.swap(surviving);
+            BB_LOG_WARN("VISION", "Simulating DAYLIGHT_IR_WASHOUT: spatial IR speckle washout + IR sat=250 (surviving=" +
+                std::to_string(cloud.size()) + " pts)");
+        } else if (simEnvMode == "low_light") {
+            // Simulate <8 lux dark workcell: RGB attenuated by 88% (luma ~16), while 850nm Active-IR (v.a) stays crisp!
+            for (auto& v : cloud) {
+                bool wasOxide = (int(v.r) >= 145) && (int(v.r) - int(v.b) >= 45);
+                v.r = uint8_t(std::max(3, int(v.r * 0.12)));
+                v.g = uint8_t(std::max(2, int(v.g * 0.12)));
+                v.b = uint8_t(std::max(2, int(v.b * 0.12)));
+                // If synthetic file had legacy a=255, synthesize realistic 850nm NIR albedo (oxide=88, bare steel=195)
+                if (v.a == 255) v.a = uint8_t(wasOxide ? 88 : 195);
+            }
+            BB_LOG_WARN("VISION", "Simulating LOW_LIGHT_DARK (<8 lux): RGB attenuated 88%, 850nm Active-IR intact");
+        }
+    }
+
+    void setCloudForWebGl(const std::vector<PlyVertexRGBA>& scanPts, const Mat4& T_base_scanner,
+                          const std::vector<uint8_t>* ptClasses = nullptr) {
+        size_t step = std::max<size_t>(1, scanPts.size() / 45000);
+        downsampledBaseBuffer.clear();
+        downsampledBaseBuffer.reserve((scanPts.size() / step + 1) * 11);
+        for (size_t i = 0; i < scanPts.size(); i += step) {
+            const auto& v = scanPts[i];
+            Vec3 p = T_base_scanner.transformPoint({v.x, v.y, v.z});
+            Vec3 n = T_base_scanner.transformVector({v.nx, v.ny, v.nz}).normalized();
+            uint8_t cls = (ptClasses && i < ptClasses->size()) ? (*ptClasses)[i] : 0;
+            downsampledBaseBuffer.push_back(float(p.x));
+            downsampledBaseBuffer.push_back(float(p.y));
+            downsampledBaseBuffer.push_back(float(p.z));
+            downsampledBaseBuffer.push_back(float(n.x));
+            downsampledBaseBuffer.push_back(float(n.y));
+            downsampledBaseBuffer.push_back(float(n.z));
+            downsampledBaseBuffer.push_back(float(v.r));
+            downsampledBaseBuffer.push_back(float(v.g));
+            downsampledBaseBuffer.push_back(float(v.b));
+            downsampledBaseBuffer.push_back(float(v.a));
+            downsampledBaseBuffer.push_back(float(cls));
+        }
+    }
+
+    void loadSceneUnlocked(const std::string& sceneName, double swathMm) {
+        if (sceneName != currentScene) {
+            contamFilter.customBoundary = false; // Auto-fit boundary when switching to a new part
+        }
+        currentScene = sceneName;
+        currentSwathMm = swathMm;
+        rawScan.clear();
+        T_fs = cfg.T_flange_scanner();
+        T_fl = cfg.T_flange_laser();
+
+        if (sceneName == "live_miraco_uvc") {
+            if (fs::exists(livePlyPath)) {
+                loadBinaryPly(livePlyPath, rawScan);
+                Mat4 T_bs = Mat4::lookAtOpticalZ({0.35, 0.0, -0.02}, {0.65, 0.0, -0.45});
+                T_bf = T_bs * T_fs.rigidInverse();
+                BB_LOG_INFO("UVC", "Loaded live MIRACO PLY: " + livePlyPath + " (" + std::to_string(rawScan.size()) + " pts)");
+            } else {
+                BB_LOG_ERROR("UVC", "Live MIRACO PLY missing at: " + livePlyPath);
+            }
+        } else {
+            std::string dir = testDataDir + "/" + sceneName;
+            std::string metaPath = dir + "/" + sceneName + "_capture_pose.json";
+            std::string plyPath  = dir + "/" + sceneName + "_scanner.ply";
+            std::string meta = readFileBytes(metaPath);
+            if (!meta.empty()) {
+                T_bf = parseJsonMat4(meta, "T_base_flange");
+            } else {
+                BB_LOG_WARN("PLAN", "Capture pose JSON missing: " + metaPath);
+            }
+            if (!loadBinaryPly(plyPath, rawScan)) {
+                BB_LOG_ERROR("PLAN", "Failed to load PLY: " + plyPath);
+            }
+        }
+
+        applySimulatedLightingPerturbation(rawScan);
+
+        const auto& prof = cfg.activeRobot();
+        auto t0 = std::chrono::steady_clock::now();
+        plan = SurfaceSegmentationAndPlanner::runPipeline(
+            rawScan, T_bf, T_fs, T_fl, cfg.tableZM,
+            swathMm * 0.001, 0.015, cfg.laser.focalStandoffM, prof,
+            smartPatternEnabled, requestedDomain, contamFilter, &perPointClass);
+        computeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+        if (smartPatternEnabled && plan.targetRustPoints > 0) {
+            activeWaveformSlot = plan.smartPattern.waveformSlot;
+            activeScanWidthMm  = plan.smartPattern.scanWidthMm;
+            currentSwathMm     = plan.smartPattern.stepoverMm;
+            std::string err;
+            bwt.enqueueCommand({BwtCommandKind::ApplyParameters, {
+                {"output_percent", plan.smartPattern.powerPct},
+                {"pwm_frequency_hz", plan.smartPattern.freqHz},
+                {"duty_cycle_percent", plan.smartPattern.dutyPct}
+            }, 0}, err);
+            bwt.enqueueCommand({BwtCommandKind::SelectWaveform, {}, activeWaveformSlot}, err);
+
+            BB_LOG_INFO("PATTERN", "Smart Guess -> [" + plan.smartPattern.waveformName + "] width=" +
+                std::to_string(int(activeScanWidthMm)) + "mm step=" + std::to_string(int(currentSwathMm)) +
+                "mm | " + plan.smartPattern.rationale);
+        }
+
+        fsmState = plan.allWaypointsApproved ? "READY" : "BLOCKED";
+        setCloudForWebGl(rawScan, T_bf * T_fs, &perPointClass);
+
+        std::ostringstream ps;
+        ps << std::fixed << std::setprecision(1)
+           << "Scene=" << sceneName
+           << " domain=" << perceptionDomainName(plan.lighting.activeDomain)
+           << " mask=" << int(contamFilter.enabledMask)
+           << " thr=" << contamFilter.thresholdPct << "% buf=" << contamFilter.bufferMm << "mm"
+           << " [rust=" << plan.rustClassPoints << " grease=" << plan.greaseClassPoints
+           << " grime=" << plan.grimeClassPoints << " +buf=" << plan.bufferCellsAdded << "]"
+           << " wpts=" << plan.approvedWaypoints << "/" << plan.candidateWaypoints
+           << " time=" << computeMs << "ms verdict=" << fsmState;
+        if (!plan.allWaypointsApproved) ps << " reason=" << plan.firstFaultReason;
+        if (plan.allWaypointsApproved) BB_LOG_INFO("PLAN", ps.str());
+        else BB_LOG_WARN("PLAN", ps.str());
+    }
+
+    bool captureCalibPoseUnlocked(int poseIdx) {
+        std::string calDir = testDataDir + "/05_calib_8pose";
+        int idx = poseIdx;
+        if (idx < 0) idx = int(calib.capturedFlangePoses.size()) % 8;
+        char pbuf[64], sbuf[64];
+        std::snprintf(pbuf, sizeof(pbuf), "/pose_%02d.json", idx);
+        std::snprintf(sbuf, sizeof(sbuf), "/scan_%02d.ply", idx);
+
+        std::string ptxt = readFileBytes(calDir + pbuf);
+        if (ptxt.empty()) {
+            BB_LOG_ERROR("CALIB", "Missing calibration pose file: " + calDir + pbuf);
+            return false;
+        }
+        Mat4 T_pose = parseJsonMat4(ptxt, "T_base_flange");
+
+        std::vector<PlyVertexRGBA> scan;
+        if (!loadBinaryPly(calDir + sbuf, scan) || scan.empty()) {
+            BB_LOG_ERROR("CALIB", "Missing calibration PLY: " + calDir + sbuf);
+            return false;
+        }
+
+        calib.capturedFlangePoses.push_back(T_pose);
+        calib.capturedScannerBosses.push_back(RigidRegistrationSolver::extractBossCentroidsInScanner(scan));
+
+        std::string gtTxt = readFileBytes(calDir + "/ground_truth_calib.json");
+        if (!gtTxt.empty()) {
+            Mat4 gt = parseJsonMat4(gtTxt, "T_flange_scanner_gt");
+            calib.recomputeSolve(&gt);
+        } else {
+            calib.recomputeSolve(nullptr);
+        }
+
+        rawScan = scan;
+        T_bf = T_pose;
+        Mat4 useFs = calib.solved ? calib.T_flange_scanner_est : T_fs;
+        setCloudForWebGl(rawScan, T_bf * useFs);
+        fsmState = "CALIBRATING";
+        BB_LOG_INFO("CALIB", "Captured pose #" + std::to_string(calib.capturedFlangePoses.size()) +
+            " -> RMS=" + std::to_string(calib.rmsResidualMm) + "mm");
+        return true;
+    }
+
+    std::string buildStatusJsonUnlocked() const {
+        const auto& r = cfg.activeRobot();
+        auto outStr = [](OutputState s) {
+            return s == OutputState::OFF ? "OFF" : (s == OutputState::ON ? "ON" : "UNKNOWN");
+        };
+        std::ostringstream os;
+        os << std::fixed << std::setprecision(3)
+           << "{\n"
+           << "  \"scene\": \"" << currentScene << "\",\n"
+           << "  \"fsm_state\": \"" << fsmState << "\",\n"
+           << "  \"robot_id\": \"" << r.id << "\",\n"
+           << "  \"robot_name\": \"" << r.displayName << "\",\n"
+           << "  \"laser_model\": \"" << cfg.laser.model << "\",\n"
+           << "  \"focal_standoff_m\": " << cfg.laser.focalStandoffM << ",\n"
+           << "  \"table_z_m\": " << cfg.tableZM << ",\n"
+           << "  \"laser_output\": \"" << outStr(bwt.outputState()) << "\",\n"
+           << "  \"total_points\": " << rawScan.size() << ",\n"
+           << "  \"rust_points\": " << plan.targetRustPoints << ",\n"
+           << "  \"pass_count\": " << plan.passCount << ",\n"
+           << "  \"approved_waypoints\": " << plan.approvedWaypoints << ",\n"
+           << "  \"void_masked_waypoints\": " << plan.voidMaskedWaypoints << ",\n"
+           << "  \"min_clearance_mm\": " << (plan.minObstacleClearanceMm > 1e6 ? 9999.0 : plan.minObstacleClearanceMm) << ",\n"
+           << "  \"compute_ms\": " << computeMs << ",\n"
+           << "  \"all_approved\": " << (plan.allWaypointsApproved ? "true" : "false") << ",\n"
+           << "  \"fault_reason\": \"" << plan.firstFaultReason << "\",\n"
+           << "  \"smart_pattern_enabled\": " << (smartPatternEnabled ? "true" : "false") << ",\n"
+           << "  \"active_waveform_slot\": " << activeWaveformSlot << ",\n"
+           << "  \"active_scan_width_mm\": " << activeScanWidthMm << ",\n"
+           << "  \"effective_stepover_mm\": " << plan.effectiveStepoverMm << ",\n"
+           << "  \"smart_pattern\": {\n"
+           << "    \"slot\": " << plan.smartPattern.waveformSlot << ",\n"
+           << "    \"name\": \"" << plan.smartPattern.waveformName << "\",\n"
+           << "    \"scan_width_mm\": " << plan.smartPattern.scanWidthMm << ",\n"
+           << "    \"stepover_mm\": " << plan.smartPattern.stepoverMm << ",\n"
+           << "    \"power_pct\": " << plan.smartPattern.powerPct << ",\n"
+           << "    \"freq_hz\": " << plan.smartPattern.freqHz << ",\n"
+           << "    \"duty_pct\": " << plan.smartPattern.dutyPct << ",\n"
+           << "    \"area_cm2\": " << plan.smartPattern.areaCm2 << ",\n"
+           << "    \"rationale\": \"" << plan.smartPattern.rationale << "\"\n"
+           << "  },\n"
+           << "  \"lighting\": {\n"
+           << "    \"requested_domain\": " << int(requestedDomain) << ",\n"
+           << "    \"active_domain\": \"" << perceptionDomainName(plan.lighting.activeDomain) << "\",\n"
+           << "    \"regime\": \"" << plan.lighting.detectedRegime << "\",\n"
+           << "    \"sim_env\": \"" << simEnvMode << "\",\n"
+           << "    \"rgb_luma\": " << plan.lighting.rgbLumaMean << ",\n"
+           << "    \"ir_sat_pct\": " << plan.lighting.irSaturatedPct << ",\n"
+           << "    \"infilled_cells\": " << plan.lighting.infilledCells << "\n"
+           << "  },\n"
+           << "  \"miraco_status\": \"" << lastMiracoStatus << "\",\n"
+           << "  \"miraco_ms\": " << lastMiracoMs << ",\n"
+           << "  \"contaminants\": {\n"
+           << "    \"enabled_mask\": " << int(contamFilter.enabledMask) << ",\n"
+           << "    \"threshold_pct\": " << contamFilter.thresholdPct << ",\n"
+           << "    \"buffer_mm\": " << contamFilter.bufferMm << ",\n"
+           << "    \"custom_boundary\": " << (contamFilter.customBoundary ? "true" : "false") << ",\n"
+           << "    \"rust_pts\": " << plan.rustClassPoints << ",\n"
+           << "    \"grease_pts\": " << plan.greaseClassPoints << ",\n"
+           << "    \"grime_pts\": " << plan.grimeClassPoints << ",\n"
+           << "    \"buffer_cells\": " << plan.bufferCellsAdded << ",\n"
+           << "    \"bound\": [" << plan.activeBoundMinX << "," << plan.activeBoundMaxX << ","
+           << plan.activeBoundMinY << "," << plan.activeBoundMaxY << "," << plan.activeBoundZ << "]\n"
+           << "  },\n"
+           << "  \"audit_log\": [";
+        const auto& logs = bwt.auditLog();
+        size_t startIdx = logs.size() > 25 ? logs.size() - 25 : 0;
+        for (size_t i = startIdx; i < logs.size(); ++i) {
+            if (i > startIdx) os << ", ";
+            os << "\"";
+            for (char ch : logs[i]) { if (ch == '"' || ch == '\\') os << '\\'; os << ch; }
+            os << "\"";
+        }
+        os << "]\n}";
+        return os.str();
+    }
+
+    std::string buildConfigJsonUnlocked() const {
+        const auto& r = cfg.activeRobot();
+        std::ostringstream os;
+        os << std::fixed << std::setprecision(4)
+           << "{\n"
+           << "  \"active_robot_id\": \"" << cfg.activeRobotId << "\",\n"
+           << "  \"table_z_m\": " << cfg.tableZM << ",\n"
+           << "  \"focal_standoff_m\": " << cfg.laser.focalStandoffM << ",\n"
+           << "  \"laser_model\": \"" << cfg.laser.model << "\",\n"
+           << "  \"link_radii_m\": ["
+           << r.linkRadii[0] << "," << r.linkRadii[1] << "," << r.linkRadii[2] << ","
+           << r.linkRadii[3] << "," << r.linkRadii[4] << "," << r.linkRadii[5] << "],\n"
+           << "  \"theme_rgb\": [" << r.themeRgb[0] << "," << r.themeRgb[1] << "," << r.themeRgb[2] << "],\n"
+           << "  \"T_flange_scanner_ur\": ["
+           << cfg.flangeToScannerUr[0] << "," << cfg.flangeToScannerUr[1] << "," << cfg.flangeToScannerUr[2] << ","
+           << cfg.flangeToScannerUr[3] << "," << cfg.flangeToScannerUr[4] << "," << cfg.flangeToScannerUr[5] << "],\n"
+           << "  \"robots\": [\n";
+        size_t i = 0;
+        for (const auto& [rid, rp] : cfg.robots) {
+            os << "    {\"id\":\"" << rid << "\",\"name\":\"" << rp.displayName
+               << "\",\"family\":\"" << rp.kinematicFamily << "\",\"reach_m\":" << rp.reachM
+               << ",\"payload_kg\":" << rp.payloadKg << "}" << (++i < cfg.robots.size() ? "," : "") << "\n";
+        }
+        os << "  ]\n}";
+        return os.str();
+    }
+
+    std::string buildCalibJsonUnlocked() const {
+        std::ostringstream os;
+        auto ur = calib.T_flange_scanner_est.toUrPose();
+        Mat4 useFs = calib.solved ? calib.T_flange_scanner_est : T_fs;
+        os << std::fixed << std::setprecision(4)
+           << "{\n"
+           << "  \"captured_poses\": " << calib.capturedFlangePoses.size() << ",\n"
+           << "  \"solved\": " << (calib.solved ? "true" : "false") << ",\n"
+           << "  \"rms_residual_mm\": " << calib.rmsResidualMm << ",\n"
+           << "  \"gt_trans_err_mm\": " << calib.gtTransErrMm << ",\n"
+           << "  \"gt_rot_err_deg\": " << calib.gtRotErrDeg << ",\n"
+           << "  \"est_xyz_mm\": [" << ur[0]*1000.0 << "," << ur[1]*1000.0 << "," << ur[2]*1000.0 << "],\n"
+           << "  \"est_rpy_rad\": [" << ur[3] << "," << ur[4] << "," << ur[5] << "],\n"
+           << "  \"bosses_base\": [";
+        for (size_t b = 0; b < 4; ++b) {
+            if (b) os << ",";
+            os << "[" << CalibSession::kBaseBosses[b].x << "," << CalibSession::kBaseBosses[b].y << "," << CalibSession::kBaseBosses[b].z << "]";
+        }
+        os << "],\n  \"frustums\": [";
+        for (size_t k = 0; k < calib.capturedFlangePoses.size(); ++k) {
+            if (k) os << ",";
+            Mat4 T_bs = calib.capturedFlangePoses[k] * useFs;
+            Vec3 o = T_bs.translation();
+            Vec3 tip = o + Vec3{T_bs(0,2), T_bs(1,2), T_bs(2,2)} * 0.16;
+            os << "{\"origin\":[" << o.x << "," << o.y << "," << o.z << "],\"tip\":[" << tip.x << "," << tip.y << "," << tip.z << "]}";
+        }
+        os << "]\n}";
+        return os.str();
+    }
+
+    std::string buildPlanJsonUnlocked() const {
+        const auto& prof = cfg.activeRobot();
+        std::ostringstream os;
+        os << std::fixed << std::setprecision(4) << "{\"waypoints\":[";
+
+        auto emitFrame = [&](const Mat4& F) {
+            os << "[" << F(0,3) << "," << F(1,3) << "," << F(2,3) << ","
+               << F(0,0) << "," << F(1,0) << "," << F(2,0) << ","
+               << F(0,1) << "," << F(1,1) << "," << F(2,1) << ","
+               << F(0,2) << "," << F(1,2) << "," << F(2,2) << "]";
+        };
+
+        if (plan.trajectory.empty()) {
+            UrJoints home{{0.0, -1.35, -1.45, -1.65, 1.57, 0.0}};
+            auto ch = Ur12eKinematicsAndCollision::forwardKinematicsChain(home, prof);
+            Mat4 fScan = ch[6] * T_fs;
+            Mat4 fLas  = ch[6] * T_fl;
+            os << "{\"pass_id\":-1,\"surface\":null,\"normal\":[0,0,1],\"frames\":[";
+            for (int k = 0; k < 7; ++k) { if (k) os << ","; emitFrame(ch[size_t(k)]); }
+            os << ","; emitFrame(fScan); os << ","; emitFrame(fLas); os << "]}";
+        } else {
+            for (size_t i = 0; i < plan.trajectory.size(); ++i) {
+                if (i > 0) os << ",";
+                const auto& wp = plan.trajectory[i];
+                auto ch = Ur12eKinematicsAndCollision::forwardKinematicsChain(wp.verifiedJoints, prof);
+                Mat4 fScan = ch[6] * T_fs;
+                Mat4 fLas  = ch[6] * T_fl;
+
+                os << "{\"pass_id\":" << wp.passId
+                   << ",\"surface\":[" << wp.surfacePt.x << "," << wp.surfacePt.y << "," << wp.surfacePt.z << "]"
+                   << ",\"normal\":[" << wp.surfaceNormal.x << "," << wp.surfaceNormal.y << "," << wp.surfaceNormal.z << "]"
+                   << ",\"frames\":[";
+                for (int k = 0; k < 7; ++k) { if (k) os << ","; emitFrame(ch[size_t(k)]); }
+                os << ","; emitFrame(fScan); os << ","; emitFrame(fLas); os << "]}";
+            }
+        }
+        os << "]}";
+        return os.str();
+    }
+};
+
+static void sendHttp(sock_t client, int code, const char* statusText, const char* contentType,
+                     const void* data, size_t len, const char* extraHeader = nullptr) {
+    char hdr[768];
+    int hlen = std::snprintf(hdr, sizeof(hdr),
+        "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n%sConnection: close\r\n\r\n",
+        code, statusText, contentType, len, extraHeader ? extraHeader : "");
+    send(client, hdr, hlen, 0);
+    if (len > 0 && data) {
+        const char* p = static_cast<const char*>(data);
+        size_t sent = 0;
+        while (sent < len) {
+            int n = send(client, p + sent, int(std::min<size_t>(len - sent, 65536)), 0);
+            if (n <= 0) break;
+            sent += size_t(n);
+        }
+    }
+}
+
+static std::string extractQueryToken(const std::string& target) {
+    size_t q = target.find("token=");
+    if (q == std::string::npos) return "";
+    size_t e = target.find('&', q + 6);
+    return (e == std::string::npos) ? target.substr(q + 6) : target.substr(q + 6, e - (q + 6));
+}
+
+static std::string extractCookieToken(const std::string& req) {
+    size_t cPos = req.find("bigboi_tok=");
+    if (cPos == std::string::npos) return "";
+    size_t start = cPos + 11;
+    size_t end = req.find_first_of(";\r\n ", start);
+    return (end == std::string::npos) ? req.substr(start) : req.substr(start, end - start);
+}
+
+int main(int argc, char** argv) {
+    int port = 48220;
+    std::string repoRoot = ".";
+    std::string token = "";
+
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--port") == 0 && i + 1 < argc) port = std::atoi(argv[++i]);
+        else if (std::strcmp(argv[i], "--repo-root") == 0 && i + 1 < argc) repoRoot = argv[++i];
+        else if (std::strcmp(argv[i], "--token") == 0 && i + 1 < argc) token = argv[++i];
+    }
+
+    if (token.empty()) {
+        std::random_device rd;
+        std::mt19937_64 gen(rd());
+        std::ostringstream ts;
+        ts << std::hex << std::setw(16) << std::setfill('0') << gen() << std::setw(16) << gen();
+        token = ts.str();
+    }
+
+    // Enable persistent local debug logging by default!
+    DebugLogger::instance().init(repoRoot + "/robotics-rt/logs/bigboi_debug.log", true);
+
+#ifdef _WIN32
+    WSADATA wsa;
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+
+    OperatorSessionState state;
+    state.repoRoot        = repoRoot;
+    state.configPath      = repoRoot + "/robotics-rt/config/cell_config.json";
+    state.testDataDir     = repoRoot + "/robotics-rt/test_data";
+    state.webUiPath       = repoRoot + "/robotics-rt/webui/index.html";
+    state.scannerBenchDir = repoRoot + "/scanner-bench";
+    state.livePlyPath     = repoRoot + "/scanner-bench/live_uvc_capture_ur12_meters.ply";
+    state.miracoExePath   = repoRoot + "/scanner-bench/miraco_uvc_capture.exe";
+    state.init();
+    state.loadSceneUnlocked("06_grease_grime_housing", 85.0);
+
+    sock_t srv = socket(AF_INET, SOCK_STREAM, 0);
+    int opt = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(uint16_t(port));
+    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+
+    if (bind(srv, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || listen(srv, 16) != 0) {
+        BB_LOG_ERROR("HTTP", "Failed to bind loopback 127.0.0.1:" + std::to_string(port));
+        return 1;
+    }
+
+    BB_LOG_INFO("HTTP", "Listening on http://127.0.0.1:" + std::to_string(port) + "/?token=" + token);
+
+    for (;;) {
+        sock_t client = accept(srv, nullptr, nullptr);
+        if (client == INVALID_SOCKET) continue;
+
+        auto reqStart = std::chrono::steady_clock::now();
+        std::string req;
+        char buf[8192];
+        int n = recv(client, buf, sizeof(buf) - 1, 0);
+        if (n <= 0) { closeSock(client); continue; }
+        req.assign(buf, size_t(n));
+
+        size_t hdrEnd = req.find("\r\n\r\n");
+        size_t clPos = req.find("Content-Length:");
+        if (clPos == std::string::npos) clPos = req.find("content-length:");
+        if (clPos != std::string::npos && hdrEnd != std::string::npos) {
+            size_t contentLen = size_t(std::atol(req.c_str() + clPos + 15));
+            while (req.size() < hdrEnd + 4 + contentLen) {
+                int more = recv(client, buf, sizeof(buf), 0);
+                if (more <= 0) break;
+                req.append(buf, size_t(more));
+            }
+        }
+
+        std::istringstream iss(req);
+        std::string method, target;
+        iss >> method >> target;
+        std::string path = target;
+        size_t qPos = target.find('?');
+        if (qPos != std::string::npos) path = target.substr(0, qPos);
+        std::string body = (hdrEnd != std::string::npos) ? req.substr(hdrEnd + 4) : "";
+
+        if (path == "/" || path == "/index.html") {
+            std::string html = readFileBytes(state.webUiPath);
+            std::string qTok = extractQueryToken(target);
+            std::string cookieHdr;
+            if (constantTimeEq(qTok, token)) {
+                cookieHdr = "Set-Cookie: bigboi_tok=" + token + "; HttpOnly; SameSite=Strict; Path=/\r\n";
+            }
+            sendHttp(client, 200, "OK", "text/html; charset=utf-8", html.data(), html.size(),
+                     cookieHdr.empty() ? nullptr : cookieHdr.c_str());
+            closeSock(client);
+            continue;
+        }
+
+        if (path.rfind("/api/", 0) == 0) {
+            std::string reqTok;
+            size_t tPos = req.find("X-BigBoi-Token:");
+            if (tPos == std::string::npos) tPos = req.find("x-bigboi-token:");
+            if (tPos != std::string::npos) {
+                size_t lineEnd = req.find("\r\n", tPos);
+                reqTok = req.substr(tPos + 15, lineEnd - (tPos + 15));
+                while (!reqTok.empty() && reqTok.front() == ' ') reqTok.erase(reqTok.begin());
+            }
+            if (reqTok.empty()) {
+                reqTok = extractCookieToken(req);
+            }
+            if (!constantTimeEq(reqTok, token)) {
+                BB_LOG_WARN("HTTP", "401 Unauthorized on " + method + " " + path + " (missing or invalid session token)");
+                const char* msg = "{\"error\":\"Unauthorized - open console URL with ?token=...\"}";
+                sendHttp(client, 401, "Unauthorized", "application/json", msg, std::strlen(msg));
+                closeSock(client);
+                continue;
+            }
+        }
+
+        if (path == "/api/logs" && method == "GET") {
+            std::string js = DebugLogger::instance().toJson(120);
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+            closeSock(client);
+            continue;
+        }
+        if (path == "/api/client_log" && method == "POST") {
+            std::string lvl = extractJsonStr(body, "level", "INFO");
+            std::string msg = extractJsonStr(body, "message", body);
+            DebugLogger::instance().log(lvl, "UI", msg);
+            const char* ok = "{\"ok\":true}";
+            sendHttp(client, 200, "OK", "application/json", ok, std::strlen(ok));
+            closeSock(client);
+            continue;
+        }
+
+        std::lock_guard<std::mutex> lk(state.mtx);
+        if (path == "/api/status") {
+            std::string js = state.buildStatusJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/config" && method == "GET") {
+            std::string js = state.buildConfigJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/config" && method == "POST") {
+            std::string rid = extractJsonStr(body, "robot_id", state.cfg.activeRobotId);
+            if (state.cfg.robots.count(rid)) state.cfg.activeRobotId = rid;
+            state.cfg.laser.focalStandoffM = extractJsonNum(body, "focal_standoff_m", state.cfg.laser.focalStandoffM);
+            state.cfg.tableZM              = extractJsonNum(body, "table_z_m", state.cfg.tableZM);
+            state.cfg.saveToFile(state.configPath);
+            BB_LOG_INFO("SYS", "Updated cell_config.json: robot=" + state.cfg.activeRobotId +
+                " focus=" + std::to_string(state.cfg.laser.focalStandoffM) + "m tableZ=" + std::to_string(state.cfg.tableZM));
+            state.loadSceneUnlocked(state.currentScene, state.currentSwathMm);
+            std::string js = state.buildConfigJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/calib/status") {
+            std::string js = state.buildCalibJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/calib/capture_step" && method == "POST") {
+            state.captureCalibPoseUnlocked(-1);
+            std::string js = state.buildCalibJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/calib/run_auto" && method == "POST") {
+            state.calib.reset();
+            for (int p = 0; p < 8; ++p) state.captureCalibPoseUnlocked(p);
+            std::string js = state.buildCalibJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/calib/reset" && method == "POST") {
+            state.calib.reset();
+            BB_LOG_INFO("CALIB", "Reset Eye-in-Hand calibration session");
+            std::string js = state.buildCalibJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/calib/commit" && method == "POST") {
+            if (state.calib.solved) {
+                state.cfg.flangeToScannerUr = state.calib.T_flange_scanner_est.toUrPose();
+                state.T_fs = state.calib.T_flange_scanner_est;
+                state.cfg.saveToFile(state.configPath);
+                BB_LOG_INFO("CALIB", "Saved solved T_flange_scanner to cell_config.json (RMS=" +
+                    std::to_string(state.calib.rmsResidualMm) + "mm)");
+            }
+            std::string js = state.buildCalibJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/plan") {
+            std::string js = state.buildPlanJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/pointcloud.bin") {
+            const void* ptr = state.downsampledBaseBuffer.data();
+            size_t byteLen  = state.downsampledBaseBuffer.size() * sizeof(float);
+            sendHttp(client, 200, "OK", "application/octet-stream", ptr, byteLen);
+        } else if (path == "/api/load_scene" && method == "POST") {
+            std::string sc  = extractJsonStr(body, "scene", state.currentScene);
+            double sw       = extractJsonNum(body, "swath_mm", state.currentSwathMm);
+            state.smartPatternEnabled = extractJsonBool(body, "smart_pattern", state.smartPatternEnabled);
+            int dom         = int(extractJsonNum(body, "domain", double(int(state.requestedDomain))));
+            state.requestedDomain = static_cast<PerceptionDomain>(std::clamp(dom, 0, 4));
+            state.simEnvMode = extractJsonStr(body, "sim_env", state.simEnvMode);
+
+            int maskIn = int(extractJsonNum(body, "contam_mask", double(state.contamFilter.enabledMask)));
+            state.contamFilter.enabledMask  = uint8_t(std::clamp(maskIn, 0, 7));
+            state.contamFilter.thresholdPct = std::clamp(extractJsonNum(body, "threshold_pct", state.contamFilter.thresholdPct), 5.0, 95.0);
+            state.contamFilter.bufferMm     = std::clamp(extractJsonNum(body, "buffer_mm", state.contamFilter.bufferMm), -15.0, 35.0);
+
+            if (body.find("\"custom_boundary\"") != std::string::npos) {
+                state.contamFilter.customBoundary = extractJsonBool(body, "custom_boundary", state.contamFilter.customBoundary);
+                if (state.contamFilter.customBoundary) {
+                    state.contamFilter.boundMinX = extractJsonNum(body, "bound_min_x", state.plan.activeBoundMinX);
+                    state.contamFilter.boundMaxX = extractJsonNum(body, "bound_max_x", state.plan.activeBoundMaxX);
+                    state.contamFilter.boundMinY = extractJsonNum(body, "bound_min_y", state.plan.activeBoundMinY);
+                    state.contamFilter.boundMaxY = extractJsonNum(body, "bound_max_y", state.plan.activeBoundMaxY);
+                }
+            }
+
+            state.loadSceneUnlocked(sc, sw);
+            std::string js = state.buildStatusJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/capture_miraco" && method == "POST") {
+            BB_LOG_INFO("UVC", "Triggering live MIRACO UVC capture via CreateProcess: " + state.miracoExePath);
+            if (!fs::exists(state.miracoExePath)) {
+                state.lastMiracoStatus = "EXE_MISSING";
+                BB_LOG_ERROR("UVC", "miraco_uvc_capture.exe not found at: " + state.miracoExePath);
+            } else {
+                int ec = -1;
+                double capMs = 0.0;
+                std::string procOut;
+                bool ok = runMiracoCaptureProcess(state.miracoExePath, state.scannerBenchDir, ec, capMs, procOut);
+                state.lastMiracoMs = capMs;
+                if (ok) {
+                    state.lastMiracoStatus = "LIVE_UVC_OK";
+                    BB_LOG_INFO("UVC", "MIRACO UVC capture succeeded in " + std::to_string(int(capMs)) + "ms | " + procOut);
+                } else {
+                    state.lastMiracoStatus = "UVC_ERR_" + std::to_string(ec);
+                    BB_LOG_ERROR("UVC", "MIRACO UVC capture failed (exit=" + std::to_string(ec) + ", " +
+                        std::to_string(int(capMs)) + "ms): " + procOut);
+                }
+            }
+            state.simEnvMode = "normal";
+            state.loadSceneUnlocked("live_miraco_uvc", state.currentSwathMm);
+            std::string js = state.buildStatusJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/bwt_params" && method == "POST") {
+            std::string err;
+            double pwr   = extractJsonNum(body, "output_percent", 35.0);
+            double freq  = extractJsonNum(body, "pwm_frequency_hz", 1500.0);
+            double duty  = extractJsonNum(body, "duty_cycle_percent", 25.0);
+            int wave     = int(extractJsonNum(body, "waveform_slot", 2.0));
+            double width = extractJsonNum(body, "scan_width_mm", state.activeScanWidthMm);
+            state.smartPatternEnabled = extractJsonBool(body, "smart_pattern", false);
+            state.activeWaveformSlot  = std::clamp(wave, 0, 8);
+            state.activeScanWidthMm   = std::clamp(width, 10.0, 300.0);
+
+            state.bwt.enqueueCommand({BwtCommandKind::ApplyParameters,
+                {{"output_percent", pwr}, {"pwm_frequency_hz", freq}, {"duty_cycle_percent", duty}}, 0}, err);
+            state.bwt.enqueueCommand({BwtCommandKind::SelectWaveform, {}, state.activeWaveformSlot}, err);
+
+            BB_LOG_INFO("SAFETY", "Manual FWH20 params queued: wave=" + std::to_string(state.activeWaveformSlot) +
+                " width=" + std::to_string(int(state.activeScanWidthMm)) + "mm pwr=" + std::to_string(int(pwr)) + "%");
+            std::string js = state.buildStatusJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/approve" && method == "POST") {
+            if (!state.plan.allWaypointsApproved) {
+                BB_LOG_WARN("SAFETY", "Operator APPROVE rejected -> gate is BLOCKED (" + state.plan.firstFaultReason + ")");
+                const char* msg = "{\"error\":\"BLOCKED\"}";
+                sendHttp(client, 409, "Conflict", "application/json", msg, std::strlen(msg));
+            } else {
+                std::string err;
+                state.bwt.enqueueCommand({BwtCommandKind::RequestEmission, {}, 0}, err);
+                state.fsmState = "ACTIVE";
+                BB_LOG_INFO("SAFETY", "Operator APPROVED trajectory (" + std::to_string(state.plan.approvedWaypoints) + " waypoints)");
+                std::string js = state.buildStatusJsonUnlocked();
+                sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+            }
+        } else if (path == "/api/decline" && method == "POST") {
+            state.fsmState = "STANDBY";
+            BB_LOG_INFO("SAFETY", "Operator DECLINED trajectory -> STANDBY");
+            std::string js = state.buildStatusJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/stop" && method == "POST") {
+            std::string err;
+            state.bwt.enqueueCommand({BwtCommandKind::RequestStop, {}, 0}, err);
+            state.bwt.confirmStopResponse("REN 0");
+            state.fsmState = "STOPPED";
+            BB_LOG_WARN("SAFETY", "EMERGENCY STOP triggered -> queue purged, WEN N confirmed");
+            std::string js = state.buildStatusJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else {
+            BB_LOG_WARN("HTTP", "404 Not Found: " + method + " " + path);
+            const char* msg = "{\"error\":\"Not found\"}";
+            sendHttp(client, 404, "Not Found", "application/json", msg, std::strlen(msg));
+        }
+
+        double reqMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - reqStart).count();
+        if (path != "/api/pointcloud.bin" && path != "/api/plan" && path != "/api/status") {
+            BB_LOG_DEBUG("HTTP", method + " " + path + " completed in " + std::to_string(int(reqMs)) + "ms");
+        }
+        closeSock(client);
+    }
+    return 0;
+}
