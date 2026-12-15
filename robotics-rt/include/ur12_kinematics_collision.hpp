@@ -211,7 +211,15 @@ public:
                 Mat4 chk = forwardKinematics(qCur, prof);
                 if ((chk.translation() - pTarget).norm() < 2e-4 && Mat4::rotationErrorDeg(chk, T_target) < 0.1) {
                     sols.push_back(qCur);
-                    break;
+                    // Also include exact spherical-wrist twin branch (q4+pi, -q5, q6+pi) so Viterbi DP prevents wrist flips!
+                    UrJoints twin = qCur;
+                    twin.q[3] = wrapPi(qCur.q[3] + kPi);
+                    twin.q[4] = -qCur.q[4];
+                    twin.q[5] = wrapPi(qCur.q[5] + kPi);
+                    Mat4 chkTwin = forwardKinematics(twin, prof);
+                    if ((chkTwin.translation() - pTarget).norm() < 2e-4 && Mat4::rotationErrorDeg(chkTwin, T_target) < 0.1) {
+                        sols.push_back(twin);
+                    }
                 }
             }
         }
