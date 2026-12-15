@@ -84,3 +84,19 @@ LaserBot strictly separates the stack into two planes:
    * **Required Mobile Cell Controls:**
      * Operate inside a **modular / roll-around Class-4 Laser Curtain Bay** (`IEC 60825-4` rated blackout curtains) with a dual-channel door interlock wired into `CN6 Pin 3/4`, warning beacon (`CN8`), and **`OD7+ @ 1060–1080 nm`** laser safety eyewear inside the curtain perimeter.
      * Pair the navigation LiDAR (`FAST-LIO2` SLAM) with a **SIL 2 / PLd Safety Laser Scanner** (e.g. `SICK nanoScan3` / `Keyence SZ-V` dual-OSSD outputs wired directly into UR Safeguard Stop + RelFar `CN6 Pin 3/4`) for certified human-intrusion E-Stop inside the work zone.
+
+
+---
+
+## 7. Production Trajectory Physics, `URScript` & Closed-Loop `Verify → Touchup` (`trajectory_physics_and_exporter.hpp`)
+
+1. **Viterbi Dynamic-Programming (`DP`) Joint-Space Continuity:**
+   * Evaluates capsule/table clearance across **all** umbilical-safe analytical IK branches per waypoint and solves minimum weighted joint displacement ($J_4\text{–}J_6$ weighted `1.8×–2.6×`), eliminating `180°` mid-pass wrist flips (`max_in_pass_jump = 6.83°` across `45°` bevels).
+2. **Constant-Velocity `LEAD_IN` / `LEAD_OUT` & `+45 mm` `AIR_RAPID` Retracts:**
+   * Extends passes tangentially by `15–18 mm` (`CN6.2 = OFF`) so the manipulator reaches steady cruise speed *before* emission starts and gates `CN6.2 = OFF` *before* decelerating, with `+45 mm` normal retracts between passes.
+3. **Thermal Skip-Pass Ordering & Shop Material Recipes:**
+   * `structural_steel` (sequential stride `1`, `85 mm/s`, `maxPasses=3`), `auto_sheet_08mm` (stride `3` interleaved pass knitting `0, 3, 6, 1, 4...`, `145 mm/s`, `35%` power cap, `maxPasses=2` to prevent `0.8 mm` panel warping), and `cast_degrease` (stride `2`, `115 mm/s`).
+4. **Deterministic `URScript` & `650 nm` Red-Guide Dry Run:**
+   * Exports executable `.script` programs (`movej` rapids + blended `movel` cruise segments + `DI[0]` shield seat checks) with a 1-click **`Dry: RED`** mode that energizes `DO[2]` (`CN2.8` red pointer) while hard-locking `DO[0]` (`CN6.2` `2000W` gate) to `False`.
+5. **Closed-Loop `Scan → Plan → Zap → Verify` QA Audit:**
+   * Measures post-pass contaminant removal (`Clean %`), auto-plans compact micro-touchup passes on surviving heavy oxide/grease islands (`138 → 22` waypoints on `06_housing`), enforces `recipe.maxPasses` thermal caps, and writes `robotics-rt/logs/qa_cycle_latest.json`.

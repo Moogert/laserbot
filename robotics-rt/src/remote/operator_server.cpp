@@ -29,6 +29,7 @@
 #include "../../include/calibration_solver.hpp"
 #include "../../include/ur12_kinematics_collision.hpp"
 #include "../../include/segmentation_and_planner.hpp"
+#include "../../include/trajectory_physics_and_exporter.hpp"
 #include "../../include/bwt_safety_fsm.hpp"
 
 #include <cstdio>
@@ -244,6 +245,7 @@ struct OperatorSessionState {
     std::string scannerBenchDir;
     std::string livePlyPath;
     std::string miracoExePath;
+    std::string qaAuditJsonPath;
 
     CellConfig cfg;
     CalibSession calib;
@@ -257,6 +259,11 @@ struct OperatorSessionState {
     std::string simEnvMode = "normal"; // normal, daylight_washout, low_light
     ContaminantFilterConfig contamFilter{};
     std::vector<uint8_t> perPointClass;
+
+    std::string activeRecipeId = "structural_steel";
+    bool dryRunRedGuide        = false;
+    ProductionSchedule prodSchedule;
+    VerifyTouchupAudit qaAudit;
 
     std::string fsmState = "READY";
     double computeMs = 0.0;
@@ -377,22 +384,28 @@ struct OperatorSessionState {
         }
 
         applySimulatedLightingPerturbation(rawScan);
+        qaAudit = VerifyTouchupAudit{};
+        replanCurrentScanUnlocked(true);
+    }
 
+    void replanCurrentScanUnlocked(bool isInitialLoad) {
         const auto& prof = cfg.activeRobot();
+        RecipeProfile recipe = getRecipeById(activeRecipeId);
+
         auto t0 = std::chrono::steady_clock::now();
         plan = SurfaceSegmentationAndPlanner::runPipeline(
             rawScan, T_bf, T_fs, T_fl, cfg.tableZM,
-            swathMm * 0.001, 0.015, cfg.laser.focalStandoffM, prof,
+            currentSwathMm * 0.001, 0.015, cfg.laser.focalStandoffM, prof,
             smartPatternEnabled, requestedDomain, contamFilter, &perPointClass);
-        computeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
         if (smartPatternEnabled && plan.targetRustPoints > 0) {
             activeWaveformSlot = plan.smartPattern.waveformSlot;
             activeScanWidthMm  = plan.smartPattern.scanWidthMm;
             currentSwathMm     = plan.smartPattern.stepoverMm;
+            double cappedPower = std::min(plan.smartPattern.powerPct, recipe.maxPowerPct);
             std::string err;
             bwt.enqueueCommand({BwtCommandKind::ApplyParameters, {
-                {"output_percent", plan.smartPattern.powerPct},
+                {"output_percent", cappedPower},
                 {"pwm_frequency_hz", plan.smartPattern.freqHz},
                 {"duty_cycle_percent", plan.smartPattern.dutyPct}
             }, 0}, err);
@@ -400,25 +413,148 @@ struct OperatorSessionState {
 
             BB_LOG_INFO("PATTERN", "Smart Guess -> [" + plan.smartPattern.waveformName + "] width=" +
                 std::to_string(int(activeScanWidthMm)) + "mm step=" + std::to_string(int(currentSwathMm)) +
-                "mm | " + plan.smartPattern.rationale);
+                "mm pwr=" + std::to_string(int(cappedPower)) + "% (recipe=" + recipe.id + ")");
         }
 
-        fsmState = plan.allWaypointsApproved ? "READY" : "BLOCKED";
+        prodSchedule = TrajectoryPhysicsEngine::compileSchedule(
+            plan, recipe, dryRunRedGuide, T_fl, T_fs,
+            plan.obstacleCloudSample, cfg.tableZM, cfg.laser.focalStandoffM, prof);
+        computeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+        qaAudit.maxAllowedPasses = recipe.maxPasses;
+        if (isInitialLoad) {
+            qaAudit.baselineDirtyPoints  = plan.targetRustPoints;
+            qaAudit.remainingDirtyPoints = plan.targetRustPoints;
+            qaAudit.cleanlinessPct       = (plan.targetRustPoints == 0) ? 100.0 : 0.0;
+            qaAudit.verifiedClean        = (plan.targetRustPoints == 0);
+            qaAudit.cycleVerdict         = qaAudit.verifiedClean ? "VERIFIED_CLEAN" : "UNCLEANED";
+        }
+
+        if (qaAudit.verifiedClean && qaAudit.passIteration > 0) {
+            fsmState = "VERIFIED_CLEAN";
+        } else if (qaAudit.passCapReached) {
+            fsmState = "PASS_CAP_STOP";
+        } else if (qaAudit.passIteration > 0 && plan.allWaypointsApproved) {
+            fsmState = "TOUCHUP_READY";
+        } else {
+            fsmState = plan.allWaypointsApproved ? "READY" : "BLOCKED";
+        }
+
         setCloudForWebGl(rawScan, T_bf * T_fs, &perPointClass);
 
         std::ostringstream ps;
         ps << std::fixed << std::setprecision(1)
-           << "Scene=" << sceneName
+           << "Scene=" << currentScene
+           << " recipe=" << recipe.id << (dryRunRedGuide ? "(DRY_RED)" : "(LIVE)")
            << " domain=" << perceptionDomainName(plan.lighting.activeDomain)
-           << " mask=" << int(contamFilter.enabledMask)
-           << " thr=" << contamFilter.thresholdPct << "% buf=" << contamFilter.bufferMm << "mm"
            << " [rust=" << plan.rustClassPoints << " grease=" << plan.greaseClassPoints
            << " grime=" << plan.grimeClassPoints << " +buf=" << plan.bufferCellsAdded << "]"
            << " wpts=" << plan.approvedWaypoints << "/" << plan.candidateWaypoints
+           << " sched=" << prodSchedule.waypoints.size()
+           << " maxJump=" << prodSchedule.maxInPassJointJumpDeg << "deg"
+           << " clean=" << qaAudit.cleanlinessPct << "%"
            << " time=" << computeMs << "ms verdict=" << fsmState;
-        if (!plan.allWaypointsApproved) ps << " reason=" << plan.firstFaultReason;
-        if (plan.allWaypointsApproved) BB_LOG_INFO("PLAN", ps.str());
+        if (!plan.allWaypointsApproved && !qaAudit.verifiedClean) ps << " reason=" << plan.firstFaultReason;
+        if (plan.allWaypointsApproved || qaAudit.verifiedClean) BB_LOG_INFO("PLAN", ps.str());
         else BB_LOG_WARN("PLAN", ps.str());
+    }
+
+    bool runZapAndVerifyUnlocked(std::string& errOut) {
+        RecipeProfile recipe = getRecipeById(activeRecipeId);
+        if (dryRunRedGuide) {
+            if (!plan.allWaypointsApproved && !qaAudit.verifiedClean) {
+                errOut = "Cannot Dry-Run blocked trajectory (" + plan.firstFaultReason + ")";
+                return false;
+            }
+            qaAudit.cycleVerdict = "DRY_RUN_TRACE";
+            fsmState = "DRY_RUN_OK";
+            BB_LOG_INFO("SAFETY", "Executed 650nm Red-Guide Dry Run trace (" +
+                std::to_string(prodSchedule.waypoints.size()) + " motion steps; CN6.2 2000W stayed LOCKED OFF)");
+            if (!qaAuditJsonPath.empty()) {
+                TrajectoryPhysicsEngine::writeQaAuditJson(qaAuditJsonPath, currentScene, cfg.activeRobotId, prodSchedule, qaAudit);
+            }
+            return true;
+        }
+
+        if (!bwt.isShutterSafeForLaser()) {
+            errOut = "MIRACO_SHIELD_OPEN: Close & lock blast visor before live ablation";
+            return false;
+        }
+        if (qaAudit.verifiedClean) {
+            fsmState = "VERIFIED_CLEAN";
+            return true;
+        }
+        if (!plan.allWaypointsApproved || prodSchedule.waypoints.empty()) {
+            errOut = "Trajectory blocked: " + plan.firstFaultReason;
+            return false;
+        }
+        if (qaAudit.passIteration >= recipe.maxPasses) {
+            qaAudit.passCapReached = true;
+            qaAudit.cycleVerdict   = "PASS_CAP_STOP";
+            fsmState               = "PASS_CAP_STOP";
+            BB_LOG_WARN("SAFETY", "Thermal pass cap reached (" + std::to_string(recipe.maxPasses) +
+                " passes on " + recipe.id + ") -> stopping to protect substrate!");
+            if (!qaAuditJsonPath.empty()) {
+                TrajectoryPhysicsEngine::writeQaAuditJson(qaAuditJsonPath, currentScene, cfg.activeRobotId, prodSchedule, qaAudit);
+            }
+            return true;
+        }
+
+        // 1. Arm & execute pass with shield confirmed CLOSED
+        if (!bwt.enqueueCommand({BwtCommandKind::RequestEmission, {}, 0}, errOut)) {
+            return false;
+        }
+        qaAudit.passIteration++;
+        TrajectoryPhysicsEngine::simulatePassAblationOnCloud(
+            rawScan, T_bf * T_fs, prodSchedule, activeScanWidthMm, cfg.tableZM, qaAudit.passIteration);
+
+        // 2. Confirm Laser OFF (WEN N -> REN 0) before opening MIRACO blast visor for Verify scan!
+        std::string stopErr;
+        bwt.enqueueCommand({BwtCommandKind::RequestStop, {}, 0}, stopErr);
+        bwt.confirmStopResponse("REN 0");
+
+        // 3. Cycle MIRACO visor OPEN for post-pass Verify inspection, then spring-close & lock!
+        std::string shErr;
+        if (bwt.requestOpenShutter(shErr)) {
+            bwt.releaseAndConfirmShutterClosed(true);
+        }
+
+        // 4. Re-segment residual contaminants & auto-plan micro-touchup if needed
+        replanCurrentScanUnlocked(false);
+        qaAudit.remainingDirtyPoints = plan.targetRustPoints;
+        if (qaAudit.baselineDirtyPoints > 0) {
+            double remRatio = double(qaAudit.remainingDirtyPoints) / double(qaAudit.baselineDirtyPoints);
+            qaAudit.cleanlinessPct = std::clamp((1.0 - remRatio) * 100.0, 0.0, 100.0);
+        } else {
+            qaAudit.cleanlinessPct = 100.0;
+        }
+        qaAudit.passHistoryCleanPct.push_back(qaAudit.cleanlinessPct);
+
+        if (qaAudit.remainingDirtyPoints == 0 || qaAudit.cleanlinessPct >= recipe.cleanTargetPct) {
+            qaAudit.verifiedClean = true;
+            qaAudit.cycleVerdict  = "VERIFIED_CLEAN";
+            fsmState              = "VERIFIED_CLEAN";
+            BB_LOG_INFO("QA", "Pass #" + std::to_string(qaAudit.passIteration) + " VERIFIED CLEAN (" +
+                std::to_string(qaAudit.cleanlinessPct) + "% >= " + std::to_string(recipe.cleanTargetPct) + "%)");
+        } else if (qaAudit.passIteration >= recipe.maxPasses) {
+            qaAudit.passCapReached = true;
+            qaAudit.cycleVerdict   = "PASS_CAP_STOP";
+            fsmState               = "PASS_CAP_STOP";
+            BB_LOG_WARN("QA", "Pass #" + std::to_string(qaAudit.passIteration) + " reached thermal pass cap (" +
+                std::to_string(qaAudit.cleanlinessPct) + "% clean; " + std::to_string(qaAudit.remainingDirtyPoints) + " residual pts)");
+        } else {
+            qaAudit.verifiedClean = false;
+            qaAudit.cycleVerdict  = "TOUCHUP_PLANNED";
+            fsmState              = plan.allWaypointsApproved ? "TOUCHUP_READY" : "BLOCKED";
+            BB_LOG_INFO("QA", "Pass #" + std::to_string(qaAudit.passIteration) + " Verify -> " +
+                std::to_string(qaAudit.cleanlinessPct) + "% clean (" + std::to_string(qaAudit.remainingDirtyPoints) +
+                " stubborn island pts) -> Auto-planned Touchup (" + std::to_string(plan.approvedWaypoints) + " cruise wpts)");
+        }
+
+        if (!qaAuditJsonPath.empty()) {
+            TrajectoryPhysicsEngine::writeQaAuditJson(qaAuditJsonPath, currentScene, cfg.activeRobotId, prodSchedule, qaAudit);
+        }
+        return true;
     }
 
     bool captureCalibPoseUnlocked(int poseIdx) {
@@ -468,10 +604,10 @@ struct OperatorSessionState {
         auto outStr = [](OutputState s) {
             return s == OutputState::OFF ? "OFF" : (s == OutputState::ON ? "ON" : "UNKNOWN");
         };
-        bool gateOk = plan.allWaypointsApproved && bwt.isShutterSafeForLaser();
+        bool gateOk = (plan.allWaypointsApproved || qaAudit.verifiedClean) && bwt.isShutterSafeForLaser();
         std::string gateReason = !bwt.isShutterSafeForLaser()
             ? ("MIRACO_SHIELD_" + std::string(bwt.shutterStateName()))
-            : plan.firstFaultReason;
+            : (qaAudit.verifiedClean ? "VERIFIED_CLEAN" : plan.firstFaultReason);
 
         std::ostringstream os;
         os << std::fixed << std::setprecision(3)
@@ -532,6 +668,27 @@ struct OperatorSessionState {
            << "    \"buffer_cells\": " << plan.bufferCellsAdded << ",\n"
            << "    \"bound\": [" << plan.activeBoundMinX << "," << plan.activeBoundMaxX << ","
            << plan.activeBoundMinY << "," << plan.activeBoundMaxY << "," << plan.activeBoundZ << "]\n"
+           << "  },\n"
+           << "  \"physics\": {\n"
+           << "    \"recipe_id\": \"" << prodSchedule.recipe.id << "\",\n"
+           << "    \"recipe_name\": \"" << prodSchedule.recipe.displayName << "\",\n"
+           << "    \"skip_stride\": " << prodSchedule.recipe.skipStride << ",\n"
+           << "    \"lead_mm\": " << prodSchedule.recipe.leadInOutMm << ",\n"
+           << "    \"cruise_mms\": " << prodSchedule.recipe.cruiseSpeedMmS << ",\n"
+           << "    \"effective_power_pct\": " << prodSchedule.effectivePowerPct << ",\n"
+           << "    \"dry_run_red\": " << (dryRunRedGuide ? "true" : "false") << ",\n"
+           << "    \"schedule_wpts\": " << prodSchedule.waypoints.size() << ",\n"
+           << "    \"max_joint_jump_deg\": " << prodSchedule.maxInPassJointJumpDeg << ",\n"
+           << "    \"est_cycle_sec\": " << prodSchedule.estimatedCycleSec << "\n"
+           << "  },\n"
+           << "  \"qa\": {\n"
+           << "    \"pass_iter\": " << qaAudit.passIteration << ",\n"
+           << "    \"max_passes\": " << qaAudit.maxAllowedPasses << ",\n"
+           << "    \"baseline_pts\": " << qaAudit.baselineDirtyPoints << ",\n"
+           << "    \"remaining_pts\": " << qaAudit.remainingDirtyPoints << ",\n"
+           << "    \"clean_pct\": " << qaAudit.cleanlinessPct << ",\n"
+           << "    \"verified_clean\": " << (qaAudit.verifiedClean ? "true" : "false") << ",\n"
+           << "    \"verdict\": \"" << qaAudit.cycleVerdict << "\"\n"
            << "  },\n"
            << "  \"audit_log\": [";
         const auto& logs = bwt.auditLog();
@@ -615,24 +772,29 @@ struct OperatorSessionState {
                << F(0,2) << "," << F(1,2) << "," << F(2,2) << "]";
         };
 
-        if (plan.trajectory.empty()) {
+        if (prodSchedule.waypoints.empty()) {
             UrJoints home{{0.0, -1.35, -1.45, -1.65, 1.57, 0.0}};
             auto ch = Ur12eKinematicsAndCollision::forwardKinematicsChain(home, prof);
             Mat4 fScan = ch[6] * T_fs;
             Mat4 fLas  = ch[6] * T_fl;
-            os << "{\"pass_id\":-1,\"surface\":null,\"normal\":[0,0,1],\"frames\":[";
+            os << "{\"pass_id\":-1,\"exec_pass\":-1,\"phase\":0,\"laser_on\":false,\"red_guide\":false,\"feed_mms\":0,\"surface\":null,\"normal\":[0,0,1],\"frames\":[";
             for (int k = 0; k < 7; ++k) { if (k) os << ","; emitFrame(ch[size_t(k)]); }
             os << ","; emitFrame(fScan); os << ","; emitFrame(fLas); os << "]}";
         } else {
-            for (size_t i = 0; i < plan.trajectory.size(); ++i) {
+            for (size_t i = 0; i < prodSchedule.waypoints.size(); ++i) {
                 if (i > 0) os << ",";
-                const auto& wp = plan.trajectory[i];
+                const auto& wp = prodSchedule.waypoints[i];
                 auto ch = Ur12eKinematicsAndCollision::forwardKinematicsChain(wp.verifiedJoints, prof);
                 Mat4 fScan = ch[6] * T_fs;
                 Mat4 fLas  = ch[6] * T_fl;
 
                 os << "{\"pass_id\":" << wp.passId
-                   << ",\"surface\":[" << wp.surfacePt.x << "," << wp.surfacePt.y << "," << wp.surfacePt.z << "]"
+                   << ",\"exec_pass\":" << wp.executionOrderPass
+                   << ",\"phase\":" << int(wp.phase)
+                   << ",\"laser_on\":" << (wp.laserGateOn ? "true" : "false")
+                   << ",\"red_guide\":" << (wp.redGuideOn ? "true" : "false")
+                   << ",\"feed_mms\":" << wp.feedMmS
+                   << ",\"surface\":[" << wp.targetPt.x << "," << wp.targetPt.y << "," << wp.targetPt.z << "]"
                    << ",\"normal\":[" << wp.surfaceNormal.x << "," << wp.surfaceNormal.y << "," << wp.surfaceNormal.z << "]"
                    << ",\"frames\":[";
                 for (int k = 0; k < 7; ++k) { if (k) os << ","; emitFrame(ch[size_t(k)]); }
@@ -712,6 +874,7 @@ int main(int argc, char** argv) {
     state.scannerBenchDir = repoRoot + "/scanner-bench";
     state.livePlyPath     = repoRoot + "/scanner-bench/live_uvc_capture_ur12_meters.ply";
     state.miracoExePath   = repoRoot + "/scanner-bench/miraco_uvc_capture.exe";
+    state.qaAuditJsonPath = repoRoot + "/robotics-rt/logs/qa_cycle_latest.json";
     state.init();
     state.loadSceneUnlocked("06_grease_grime_housing", 85.0);
 
@@ -871,6 +1034,10 @@ int main(int argc, char** argv) {
             int dom         = int(extractJsonNum(body, "domain", double(int(state.requestedDomain))));
             state.requestedDomain = static_cast<PerceptionDomain>(std::clamp(dom, 0, 4));
             state.simEnvMode = extractJsonStr(body, "sim_env", state.simEnvMode);
+            state.activeRecipeId = extractJsonStr(body, "recipe_id", state.activeRecipeId);
+            if (body.find("\"dry_run\"") != std::string::npos) {
+                state.dryRunRedGuide = extractJsonBool(body, "dry_run", state.dryRunRedGuide);
+            }
 
             int maskIn = int(extractJsonNum(body, "contam_mask", double(state.contamFilter.enabledMask)));
             state.contamFilter.enabledMask  = uint8_t(std::clamp(maskIn, 0, 7));
@@ -887,9 +1054,54 @@ int main(int argc, char** argv) {
                 }
             }
 
-            state.loadSceneUnlocked(sc, sw);
+            bool resetScan = extractJsonBool(body, "reload_scan", true);
+            if (sc != state.currentScene) resetScan = true;
+            state.currentSwathMm = sw;
+            if (resetScan || state.rawScan.empty()) {
+                state.loadSceneUnlocked(sc, sw);
+            } else {
+                state.replanCurrentScanUnlocked(false);
+            }
             std::string js = state.buildStatusJsonUnlocked();
             sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/zap_verify" && method == "POST") {
+            if (body.find("\"dry_run\"") != std::string::npos) {
+                bool newDry = extractJsonBool(body, "dry_run", state.dryRunRedGuide);
+                if (newDry != state.dryRunRedGuide) {
+                    state.dryRunRedGuide = newDry;
+                    state.replanCurrentScanUnlocked(false);
+                }
+            }
+            std::string err;
+            if (!state.runZapAndVerifyUnlocked(err)) {
+                std::string msg = "{\"error\":\"" + err + "\"}";
+                sendHttp(client, 409, "Conflict", "application/json", msg.c_str(), msg.size());
+            } else {
+                std::string js = state.buildStatusJsonUnlocked();
+                sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+            }
+        } else if (path == "/api/reset_part" && method == "POST") {
+            state.loadSceneUnlocked(state.currentScene, state.currentSwathMm);
+            std::string js = state.buildStatusJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/export_urscript" && method == "GET") {
+            ProductionSchedule exportSched = state.prodSchedule;
+            if (target.find("dry_run=1") != std::string::npos && !exportSched.dryRunRedGuide) {
+                exportSched = TrajectoryPhysicsEngine::compileSchedule(
+                    state.plan, getRecipeById(state.activeRecipeId), true, state.T_fl, state.T_fs,
+                    state.plan.obstacleCloudSample, state.cfg.tableZM, state.cfg.laser.focalStandoffM, state.cfg.activeRobot());
+            } else if (target.find("dry_run=0") != std::string::npos && exportSched.dryRunRedGuide) {
+                exportSched = TrajectoryPhysicsEngine::compileSchedule(
+                    state.plan, getRecipeById(state.activeRecipeId), false, state.T_fl, state.T_fs,
+                    state.plan.obstacleCloudSample, state.cfg.tableZM, state.cfg.laser.focalStandoffM, state.cfg.activeRobot());
+            }
+            std::string script = TrajectoryPhysicsEngine::exportUrScript(
+                exportSched, state.cfg.activeRobot(), state.currentScene, state.activeWaveformSlot, state.activeScanWidthMm);
+            std::string disp = "Content-Disposition: attachment; filename=\"bigboi_" + state.currentScene +
+                (exportSched.dryRunRedGuide ? "_dryrun.script\"\r\n" : "_live.script\"\r\n");
+            BB_LOG_INFO("SCRIPT", "Exported URScript (" + std::to_string(script.size()) + " bytes, mode=" +
+                (exportSched.dryRunRedGuide ? "DRY_RUN_RED" : "LIVE") + ")");
+            sendHttp(client, 200, "OK", "text/plain; charset=utf-8", script.data(), script.size(), disp.c_str());
         } else if (path == "/api/capture_miraco" && method == "POST") {
             std::string shErr;
             if (!state.bwt.requestOpenShutter(shErr)) {

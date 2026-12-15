@@ -2,6 +2,7 @@
 #include "../include/calibration_solver.hpp"
 #include "../include/ur12_kinematics_collision.hpp"
 #include "../include/segmentation_and_planner.hpp"
+#include "../include/trajectory_physics_and_exporter.hpp"
 #include "../include/bwt_safety_fsm.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -374,6 +375,122 @@ int main(int argc, char** argv) {
         check(allInFence && rCrop.grimeClassPoints > 1500 && rCrop.rustClassPoints == 0,
               "Moddable Boundary Crop Isolates Target Zone",
               "grime=" + std::to_string(rCrop.grimeClassPoints) + ", rust=0, wpts=" + std::to_string(rCrop.approvedWaypoints));
+    }
+
+    // -------------------------------------------------------------------------
+    // MODULE I: Production Trajectory Physics (Viterbi IK, Lead-In/Out, Skip-Pass & URScript)
+    // -------------------------------------------------------------------------
+    std::printf("\n--- [Module I] Production Trajectory Physics & Deterministic URScript ---\n");
+    {
+        std::string dir = testDataDir + "/02_stepped_bracket";
+        std::string meta = readFileStr(dir + "/02_stepped_bracket_capture_pose.json");
+        Mat4 T_bf = parseJsonMat4(meta, "T_base_flange");
+        Mat4 T_fs = parseJsonMat4(meta, "T_flange_scanner");
+        Mat4 T_fl = parseJsonMat4(meta, "T_flange_laser");
+        std::vector<PlyVertexRGBA> bScan;
+        loadBinaryPly(dir + "/02_stepped_bracket_scanner.ply", bScan);
+
+        PlanningReport rep = SurfaceSegmentationAndPlanner::runPipeline(
+            bScan, T_bf, T_fs, T_fl, -0.55, 0.022, 0.015, 0.800, RobotProfile{}, true);
+
+        // 1. Auto Sheet (0.8mm) Thermal Skip-Pass Ordering & Power Cap (<= 35%)
+        RecipeProfile sheetRec = getRecipeById("auto_sheet_08mm");
+        ProductionSchedule sheetSched = TrajectoryPhysicsEngine::compileSchedule(
+            rep, sheetRec, false, T_fl, T_fs, rep.obstacleCloudSample, -0.55, 0.800, RobotProfile{});
+        bool skipInterleaved = (sheetSched.orderedPassIds.size() >= 4) &&
+                               (sheetSched.orderedPassIds[1] - sheetSched.orderedPassIds[0] == 3);
+        check(skipInterleaved && sheetSched.effectivePowerPct <= 35.0,
+              "Thin-Sheet Thermal Skip-Pass (Stride=3) & 35% Cap",
+              "order=[" + std::to_string(sheetSched.orderedPassIds[0]) + "," +
+              std::to_string(sheetSched.orderedPassIds[1]) + "...], maxPwr=" +
+              std::to_string(int(sheetSched.effectivePowerPct)) + "%");
+
+        // 2. Non-Emitting Lead-In, Lead-Out & Retracted Air-Rapid Strict Gate Enforcement
+        bool phasesClean = !sheetSched.waypoints.empty();
+        size_t leadCount = 0, rapidCount = 0, cruiseCount = 0;
+        for (const auto& w : sheetSched.waypoints) {
+            if (w.phase == WaypointPhase::AirRapid) {
+                rapidCount++;
+                if (w.laserGateOn) phasesClean = false;
+            } else if (w.phase == WaypointPhase::LeadIn || w.phase == WaypointPhase::LeadOut) {
+                leadCount++;
+                if (w.laserGateOn) phasesClean = false;
+            } else if (w.phase == WaypointPhase::LaserCruise) {
+                cruiseCount++;
+                if (!w.laserGateOn) phasesClean = false;
+            }
+        }
+        check(phasesClean && leadCount >= 6 && rapidCount >= 6 && cruiseCount == rep.approvedWaypoints,
+              "Tangent Lead-In/Out & +45mm Air-Rapid Gate Lockout",
+              "cruise=" + std::to_string(cruiseCount) + ", leads=" + std::to_string(leadCount) +
+              ", rapids=" + std::to_string(rapidCount) + ", non_cruise_laser=0");
+
+        // 3. Viterbi DP Joint-Space Continuity across 45-deg Bevel Transition (Zero 180-deg Wrist Flips!)
+        check(sheetSched.viterbiContinuityOk && sheetSched.maxInPassJointJumpDeg < 35.0,
+              "Viterbi DP IK Branch Continuity (No Wrist Flip)",
+              "max_in_pass_jump=" + std::to_string(sheetSched.maxInPassJointJumpDeg) + " deg (<35 deg)");
+
+        // 4. Deterministic URScript Exporter: Live vs. 650nm Red-Guide Dry Run (Zero 2000W Gate ON in Dry Run!)
+        std::string liveScript = TrajectoryPhysicsEngine::exportUrScript(
+            sheetSched, RobotProfile{}, "02_stepped_bracket", rep.smartPattern.waveformSlot, rep.smartPattern.scanWidthMm);
+        ProductionSchedule drySched = TrajectoryPhysicsEngine::compileSchedule(
+            rep, sheetRec, true, T_fl, T_fs, rep.obstacleCloudSample, -0.55, 0.800, RobotProfile{});
+        std::string dryScript = TrajectoryPhysicsEngine::exportUrScript(
+            drySched, RobotProfile{}, "02_stepped_bracket", rep.smartPattern.waveformSlot, rep.smartPattern.scanWidthMm);
+
+        bool liveHasLaserOn = (liveScript.find("set_standard_digital_out(0, True)") != std::string::npos);
+        bool dryNeverFires  = (dryScript.find("set_standard_digital_out(0, True)") == std::string::npos) &&
+                              (dryScript.find("set_standard_digital_out(2, True)") != std::string::npos);
+        check(liveHasLaserOn && dryNeverFires,
+              "URScript Exporter & Red-Guide Dry-Run Hardware Lock",
+              "live_CN6_gated=1, dryrun_CN6_zero_true=1, dryrun_red_pointer=1");
+    }
+
+    // -------------------------------------------------------------------------
+    // MODULE J: Closed-Loop Scan -> Plan -> Zap -> Verify -> Micro-Touchup Cycle
+    // -------------------------------------------------------------------------
+    std::printf("\n--- [Module J] Closed-Loop Verify -> Micro-Touchup QA Cycle ---\n");
+    {
+        std::string dir = testDataDir + "/06_grease_grime_housing";
+        std::string meta = readFileStr(dir + "/06_grease_grime_housing_capture_pose.json");
+        Mat4 T_bf = parseJsonMat4(meta, "T_base_flange");
+        Mat4 T_fs = parseJsonMat4(meta, "T_flange_scanner");
+        Mat4 T_fl = parseJsonMat4(meta, "T_flange_laser");
+        std::vector<PlyVertexRGBA> workCloud;
+        loadBinaryPly(dir + "/06_grease_grime_housing_scanner.ply", workCloud);
+
+        RecipeProfile steelRec = getRecipeById("structural_steel");
+        ContaminantFilterConfig filt{};
+
+        // Initial Scan & Plan (Pass 0)
+        PlanningReport p0 = SurfaceSegmentationAndPlanner::runPipeline(
+            workCloud, T_bf, T_fs, T_fl, -0.55, 0.035, 0.015, 0.800, RobotProfile{}, true, PerceptionDomain::AutoAdaptive, filt);
+        size_t baselineDirty = p0.targetRustPoints;
+        ProductionSchedule s1 = TrajectoryPhysicsEngine::compileSchedule(
+            p0, steelRec, false, T_fl, T_fs, p0.obstacleCloudSample, -0.55, 0.800, RobotProfile{});
+
+        // Pass 1 Zap -> Post-Pass Verify Scan
+        TrajectoryPhysicsEngine::simulatePassAblationOnCloud(
+            workCloud, T_bf * T_fs, s1, p0.smartPattern.scanWidthMm, -0.55, 1);
+        PlanningReport p1 = SurfaceSegmentationAndPlanner::runPipeline(
+            workCloud, T_bf, T_fs, T_fl, -0.55, 0.035, 0.015, 0.800, RobotProfile{}, true, PerceptionDomain::AutoAdaptive, filt);
+        double cleanAfterP1 = 100.0 * (1.0 - double(p1.targetRustPoints) / double(baselineDirty));
+
+        // Micro-Touchup Pass 2 on surviving stubborn islands -> Final Verify
+        ProductionSchedule s2 = TrajectoryPhysicsEngine::compileSchedule(
+            p1, steelRec, false, T_fl, T_fs, p1.obstacleCloudSample, -0.55, 0.800, RobotProfile{});
+        TrajectoryPhysicsEngine::simulatePassAblationOnCloud(
+            workCloud, T_bf * T_fs, s2, p1.smartPattern.scanWidthMm, -0.55, 2);
+        PlanningReport p2 = SurfaceSegmentationAndPlanner::runPipeline(
+            workCloud, T_bf, T_fs, T_fl, -0.55, 0.035, 0.015, 0.800, RobotProfile{}, true, PerceptionDomain::AutoAdaptive, filt);
+        double cleanAfterP2 = 100.0 * (1.0 - double(p2.targetRustPoints) / double(baselineDirty));
+
+        check(cleanAfterP1 > 85.0 && cleanAfterP1 < 98.5 &&
+              p1.approvedWaypoints > 0 && p1.approvedWaypoints < p0.approvedWaypoints &&
+              cleanAfterP2 >= 99.5,
+              "Closed-Loop Verify -> Micro-Touchup -> 99.5%+ Clean",
+              "P1=" + std::to_string(int(cleanAfterP1)) + "% (touchup_wpts=" + std::to_string(p1.approvedWaypoints) +
+              " vs init=" + std::to_string(p0.approvedWaypoints) + ") -> P2=" + std::to_string(int(cleanAfterP2)) + "% PASS");
     }
 
     std::printf("\n================================================================================\n");

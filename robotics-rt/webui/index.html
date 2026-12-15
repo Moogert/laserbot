@@ -361,12 +361,29 @@
     <div class="sec">
       <div class="sec-hdr"><span class="sec-title">CYCLE METRICS</span></div>
       <div class="kpis">
-        <div class="kpi"><div class="k">Cloud Pts</div><div class="v" id="m-pts">--</div></div>
+        <div class="kpi"><div class="k">Clean QA</div><div class="v" id="m-clean">0.0% (P0)</div></div>
         <div class="kpi"><div class="k">Target (+Buf)</div><div class="v" id="m-rust">--</div></div>
         <div class="kpi"><div class="k">R / Grs / Grm</div><div class="v" id="m-classes" style="font-size:10.5px;">--</div></div>
         <div class="kpi"><div class="k">Passes / Wpts</div><div class="v" id="m-wpts">--</div></div>
-        <div class="kpi"><div class="k">Clearance</div><div class="v" id="m-clear">--</div></div>
-        <div class="kpi"><div class="k">Plan Time</div><div class="v" id="m-time">--</div></div>
+        <div class="kpi"><div class="k">IK Jump / Cyc</div><div class="v" id="m-jump" style="font-size:11px;">--</div></div>
+        <div class="kpi"><div class="k">Clear / Plan</div><div class="v" id="m-time" style="font-size:11px;">--</div></div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-hdr">
+        <span class="sec-title">RECIPE &amp; VERIFY LOOP</span>
+        <button id="btn-dryrun" class="mini-tog" onclick="toggleDryRun()" title="650nm Red Guide Dry-Run (locks 2000W CN6.2 OFF)">Mode: LIVE</button>
+      </div>
+      <select id="inp-recipe" onchange="replanKeepScan()">
+        <option value="structural_steel">Steel Plate (&gt;3mm · Seq)</option>
+        <option value="auto_sheet_08mm">Auto Sheet (0.8mm · Skip×3)</option>
+        <option value="cast_degrease">Cast Housing (Degrease · Skip×2)</option>
+      </select>
+      <div class="btns">
+        <button id="btn-zap" class="btn ok" style="padding:6px;font-size:11px;" onclick="runZapVerify()">Zap + Verify</button>
+        <button class="btn" style="flex:0.65;padding:6px;" onclick="downloadUrScript()" title="Export Deterministic URScript">.SCRIPT</button>
+        <button class="btn" style="flex:0.55;padding:6px;" onclick="resetPartScan()" title="Reload Uncleaned Part">Reset</button>
       </div>
     </div>
 
@@ -653,6 +670,7 @@ let customBoundOn  = false;
 let activeBoundZ   = -0.46;
 let showBoundBox   = true;
 let shutterClosed  = true;
+let dryRunRedOn    = false;
 
 function rebuildGrid(zT) {
   const p = [], c = [];
@@ -728,10 +746,17 @@ function buildRobotVisuals(wp) {
   const bp = [], bc = [];
   if (showCone && wp.surface) {
     const s = wp.surface, hw = Math.max(0.01, (activeWidthMm * 0.001) * 0.5);
-    bp.push(nozB[0],nozB[1],nozB[2], s[0],s[1]-hw,s[2]);
-    bp.push(nozB[0],nozB[1],nozB[2], s[0],s[1]+hw,s[2]);
-    for (let k = 0; k < 4; k++) bc.push(1.0, 0.28, 0.14);
-    appendGalvoPattern3D(bp, bc, s, wp.normal || [0,0,1], activeWaveSlot, activeWidthMm);
+    if (wp.laser_on) {
+      bp.push(nozB[0],nozB[1],nozB[2], s[0],s[1]-hw,s[2]);
+      bp.push(nozB[0],nozB[1],nozB[2], s[0],s[1]+hw,s[2]);
+      for (let k = 0; k < 4; k++) bc.push(1.0, 0.28, 0.14);
+      appendGalvoPattern3D(bp, bc, s, wp.normal || [0,0,1], activeWaveSlot, activeWidthMm);
+    } else if (wp.red_guide && wp.phase !== 0) {
+      // 650nm Red Guide Pointer ray + aiming reticle (2000W locked OFF)
+      bp.push(nozB[0],nozB[1],nozB[2], s[0],s[1],s[2]);
+      bc.push(1.0, 0.22, 0.78, 1.0, 0.22, 0.78);
+      appendGalvoPattern3D(bp, bc, s, wp.normal || [0,0,1], 2, activeWidthMm);
+    }
   }
   uploadUnlit(beamBuf, bp, bc);
 }
@@ -1013,11 +1038,32 @@ function updateUiStatus(st) {
   pg.className = 'pill ' + (st.all_approved ? 'safe' : 'fault');
 
   const bufCnt = (st.contaminants && st.contaminants.buffer_cells > 0) ? ` (+${st.contaminants.buffer_cells}b)` : '';
-  document.getElementById('m-pts').textContent   = st.total_points.toLocaleString();
   document.getElementById('m-rust').textContent  = st.rust_points.toLocaleString() + bufCnt;
   document.getElementById('m-wpts').textContent  = `${st.pass_count} / ${st.approved_waypoints}`;
-  document.getElementById('m-clear').textContent = st.min_clearance_mm > 9000 ? '--' : `${st.min_clearance_mm.toFixed(0)} mm`;
-  document.getElementById('m-time').textContent  = `${st.compute_ms.toFixed(1)} ms`;
+  const clrStr = st.min_clearance_mm > 9000 ? 'OK' : `${st.min_clearance_mm.toFixed(0)}mm`;
+  document.getElementById('m-time').textContent  = `${clrStr} · ${st.compute_ms.toFixed(0)}ms`;
+
+  if (st.physics) {
+    dryRunRedOn = !!st.physics.dry_run_red;
+    document.getElementById('inp-recipe').value = st.physics.recipe_id;
+    const bdr = document.getElementById('btn-dryrun');
+    bdr.textContent = dryRunRedOn ? 'Dry: RED' : 'Mode: LIVE';
+    bdr.classList.toggle('on', dryRunRedOn);
+    document.getElementById('m-jump').textContent =
+      `${st.physics.max_joint_jump_deg.toFixed(1)}° · ${st.physics.est_cycle_sec.toFixed(1)}s`;
+    if (smartPatternOn) {
+      document.getElementById('inp-power').value = Math.round(st.physics.effective_power_pct);
+    }
+  }
+
+  if (st.qa) {
+    const mc = document.getElementById('m-clean');
+    mc.textContent = `${st.qa.clean_pct.toFixed(1)}% (P${st.qa.pass_iter}/${st.qa.max_passes})`;
+    mc.style.color = st.qa.verified_clean ? 'var(--ok-hi)' : (st.qa.pass_iter > 0 ? '#ffd369' : 'var(--text)');
+    const bz = document.getElementById('btn-zap');
+    bz.textContent = dryRunRedOn ? 'Trace Dry-Run' : (st.qa.verified_clean ? 'Clean ✓' : (st.qa.pass_iter > 0 ? 'Touchup Zap' : 'Zap + Verify'));
+    bz.disabled = (!st.all_approved) || (!dryRunRedOn && st.qa.verified_clean);
+  }
 
   const gr = document.getElementById('gate-reason');
   gr.textContent = st.all_approved ? 'CLEAR' : st.fault_reason;
@@ -1062,13 +1108,23 @@ async function syncAll() {
   animIdx = 0;
   const p = [], c = [];
   for (let i = 0; i < waypoints.length; i++) {
-    const s = waypoints[i].surface, n = waypoints[i].normal;
+    const w = waypoints[i], s = w.surface, n = w.normal;
     if (!s) continue;
-    if (i > 0 && waypoints[i-1].surface && waypoints[i].pass_id === waypoints[i-1].pass_id) {
+    if (i > 0 && waypoints[i-1].surface) {
       const pv = waypoints[i-1].surface;
-      p.push(pv[0],pv[1],pv[2]+0.002, s[0],s[1],s[2]+0.002); c.push(0.2,0.95,0.4, 0.2,0.95,0.4);
+      let segCol = [0.24, 0.35, 0.50]; // AIR_RAPID retract bridge
+      if (w.phase === 2 && waypoints[i-1].phase === 2 && w.exec_pass === waypoints[i-1].exec_pass) {
+        segCol = w.red_guide ? [1.0, 0.28, 0.82] : [0.20, 0.95, 0.42]; // LASER_CRUISE
+      } else if (w.exec_pass === waypoints[i-1].exec_pass && (w.phase === 1 || w.phase === 2 || w.phase === 3)) {
+        segCol = [0.18, 0.78, 0.98]; // LEAD_IN / LEAD_OUT ramp (Laser OFF)
+      }
+      p.push(pv[0],pv[1],pv[2]+0.002, s[0],s[1],s[2]+0.002);
+      c.push(...segCol, ...segCol);
     }
-    p.push(s[0],s[1],s[2], s[0]+n[0]*0.035, s[1]+n[1]*0.035, s[2]+n[2]*0.035); c.push(0.2,0.7,1, 0.2,0.7,1);
+    if (w.phase === 2) {
+      p.push(s[0],s[1],s[2], s[0]+n[0]*0.030, s[1]+n[1]*0.030, s[2]+n[2]*0.030);
+      c.push(0.2,0.7,1, 0.2,0.7,1);
+    }
   }
   uploadUnlit(pathBuf, p, c);
   if (waypoints.length) buildRobotVisuals(waypoints[0]);
@@ -1094,10 +1150,13 @@ function resetBoundaryAuto() {
   loadScene();
 }
 
-async function loadScene() {
+async function loadScene(reloadScan = true) {
   calibBuf.count = 0;
   const body = {
     scene: document.getElementById('scene-select').value,
+    reload_scan: reloadScan,
+    recipe_id: document.getElementById('inp-recipe').value,
+    dry_run: dryRunRedOn,
     swath_mm: parseFloat(document.getElementById('inp-swath').value) || 25,
     smart_pattern: smartPatternOn,
     domain: parseInt(document.getElementById('inp-domain').value, 10),
@@ -1113,6 +1172,40 @@ async function loadScene() {
   };
   await api('/api/load_scene', { method: 'POST', body: JSON.stringify(body) });
   await syncAll();
+}
+
+async function replanKeepScan() { await loadScene(false); }
+
+async function toggleDryRun() {
+  dryRunRedOn = !dryRunRedOn;
+  await loadScene(false);
+}
+
+async function runZapVerify() {
+  const bz = document.getElementById('btn-zap');
+  bz.disabled = true;
+  try {
+    await api('/api/zap_verify', { method: 'POST', body: JSON.stringify({ dry_run: dryRunRedOn }) });
+    await syncAll();
+  } finally {
+    bz.disabled = false;
+  }
+}
+
+async function resetPartScan() {
+  await api('/api/reset_part', { method: 'POST', body: '{}' });
+  await syncAll();
+}
+
+async function downloadUrScript() {
+  const r = await api(`/api/export_urscript?dry_run=${dryRunRedOn ? 1 : 0}`);
+  const txt = await r.text();
+  const blob = new Blob([txt], { type: 'text/plain' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `bigboi_${document.getElementById('scene-select').value}_${dryRunRedOn ? 'dryrun' : 'live'}.script`;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 async function toggleSmartPattern() {

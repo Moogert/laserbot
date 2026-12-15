@@ -26,6 +26,7 @@ struct IkCollisionVerdict {
     double minObstacleClearanceM = 1e9;
     double minTableClearanceM = 1e9;
     UrJoints bestJoints{};
+    std::vector<UrJoints> safeBranches;
     std::string faultReason;
 
     bool approved() const {
@@ -269,72 +270,99 @@ public:
         }
         out.umbilicalSafe = true;
 
-        double bestDist = 1e18;
+        // Beam line-of-sight depends strictly on T_base_laser (identical across IK branches of T_base_flange)
+        Vec3 pLaserFixed = laserOrigin;
+        Vec3 zLaser{T_base_laser(0, 2), T_base_laser(1, 2), T_base_laser(2, 2)};
+        bool beamBlocked = false;
+        Vec3 beamVec = targetPt - pLaserFixed;
+        double beamLen = beamVec.norm();
+        if (beamLen > 0.05) {
+            double invLen2 = 1.0 / (beamLen * beamLen);
+            for (const auto& obs : obstacleCloud) {
+                double tProj = (obs - pLaserFixed).dot(beamVec) * invLen2;
+                if (tProj > 0.02 && tProj < 0.96) {
+                    Vec3 closestOnBeam = pLaserFixed + beamVec * tProj;
+                    double beamRadius = 0.015 + 0.045 * tProj;
+                    if ((obs - closestOnBeam).norm() < beamRadius) {
+                        beamBlocked = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Evaluate capsule clearance on EVERY umbilical-safe branch so Viterbi DP can guarantee flip-free passes
+        double bestSeedDist = 1e18;
+        double bestFallbackTable = -1e9;
+        double bestFallbackObs   = -1e9;
+        UrJoints fallbackJoints  = umbilicalValid.front();
+
         for (const auto& s : umbilicalValid) {
+            auto chain = forwardKinematicsChain(s, prof);
+            Vec3 pShoulder = chain[1].translation();
+            Vec3 pElbow    = chain[2].translation();
+            Vec3 pWrist1   = chain[3].translation();
+            Vec3 pFlange   = chain[6].translation();
+            Vec3 pScanner  = (chain[6] * T_flange_scanner).translation();
+            Vec3 pLaser    = (chain[6] * T_flange_laser).translation();
+            Vec3 pUmbilicalBack = pLaser - zLaser * 0.180;
+
+            std::array<Capsule3D, 5> capsules{{
+                {pShoulder, pElbow,         prof.linkRadii[1]},
+                {pElbow,    pWrist1,        prof.linkRadii[2]},
+                {pWrist1,   pFlange,        prof.linkRadii[3]},
+                {pFlange,   pScanner,       0.060},
+                {pUmbilicalBack, pLaser,    0.070}
+            }};
+
+            double minTable = 1e9;
+            for (const auto& c : capsules) {
+                double zLow = std::min(c.a.z, c.b.z) - c.radius;
+                minTable = std::min(minTable, zLow - tableZ);
+            }
+            if (minTable > bestFallbackTable) {
+                bestFallbackTable = minTable;
+                fallbackJoints = s;
+            }
+            if (minTable < 0.015) continue;
+
+            double minObs = 1e9;
+            for (const auto& obs : obstacleCloud) {
+                for (const auto& c : capsules) {
+                    double clear = pointSegmentDist(obs, c.a, c.b) - c.radius;
+                    if (clear < minObs) minObs = clear;
+                }
+                if (minObs < 0.015) break;
+            }
+            if (minObs > bestFallbackObs) bestFallbackObs = minObs;
+            if (minObs < 0.015) continue;
+
+            // Branch is both table-safe and obstacle-safe!
+            if (!beamBlocked) {
+                out.safeBranches.push_back(s);
+            }
+
             double d = 0.0;
             for (int i = 0; i < 6; ++i) {
                 double diff = wrapPi(s.q[size_t(i)] - seedRef.q[size_t(i)]);
                 d += diff * diff;
             }
-            if (d < bestDist) {
-                bestDist = d;
+            if (d < bestSeedDist) {
+                bestSeedDist = d;
                 out.bestJoints = s;
+                out.minTableClearanceM = minTable;
+                out.minObstacleClearanceM = minObs;
+                out.collisionFree = true;
             }
         }
 
-        auto chain = forwardKinematicsChain(out.bestJoints, prof);
-        Vec3 pShoulder = chain[1].translation();
-        Vec3 pElbow    = chain[2].translation();
-        Vec3 pWrist1   = chain[3].translation();
-        Vec3 pFlange   = chain[6].translation();
-        Vec3 pScanner  = (chain[6] * T_flange_scanner).translation();
-        Vec3 pLaser    = (chain[6] * T_flange_laser).translation();
-        Vec3 zLaser{T_base_laser(0, 2), T_base_laser(1, 2), T_base_laser(2, 2)};
-        Vec3 pUmbilicalBack = pLaser - zLaser * 0.180;
-
-        std::array<Capsule3D, 5> capsules{{
-            {pShoulder, pElbow,         prof.linkRadii[1]},
-            {pElbow,    pWrist1,        prof.linkRadii[2]},
-            {pWrist1,   pFlange,        prof.linkRadii[3]},
-            {pFlange,   pScanner,       0.060},
-            {pUmbilicalBack, pLaser,    0.070}
-        }};
-
-        double minTable = 1e9;
-        for (const auto& c : capsules) {
-            double zLow = std::min(c.a.z, c.b.z) - c.radius;
-            minTable = std::min(minTable, zLow - tableZ);
-        }
-        out.minTableClearanceM = minTable;
-        if (minTable < 0.015) {
-            out.faultReason = "TABLE_PLANE_COLLISION";
+        if (!out.collisionFree) {
+            out.bestJoints = fallbackJoints;
+            out.minTableClearanceM = bestFallbackTable;
+            out.minObstacleClearanceM = (bestFallbackObs > -1e8) ? bestFallbackObs : 0.0;
+            out.faultReason = (bestFallbackTable < 0.015) ? "TABLE_PLANE_COLLISION" : "OBSTACLE_CAPSULE_COLLISION";
             return out;
         }
-
-        double minObs = 1e9;
-        bool beamBlocked = false;
-        for (const auto& obs : obstacleCloud) {
-            for (const auto& c : capsules) {
-                double clear = pointSegmentDist(obs, c.a, c.b) - c.radius;
-                if (clear < minObs) minObs = clear;
-            }
-            Vec3 beamVec = targetPt - pLaser;
-            double beamLen = beamVec.norm();
-            if (beamLen > 0.05) {
-                double tProj = (obs - pLaser).dot(beamVec) / (beamLen * beamLen);
-                if (tProj > 0.02 && tProj < 0.96) {
-                    Vec3 closestOnBeam = pLaser + beamVec * tProj;
-                    double beamRadius = 0.015 + 0.045 * tProj;
-                    if ((obs - closestOnBeam).norm() < beamRadius) beamBlocked = true;
-                }
-            }
-        }
-        out.minObstacleClearanceM = minObs;
-        if (minObs < 0.015) {
-            out.faultReason = "OBSTACLE_CAPSULE_COLLISION";
-            return out;
-        }
-        out.collisionFree = true;
 
         if (beamBlocked) {
             out.faultReason = "LASER_BEAM_OCCLUDED";

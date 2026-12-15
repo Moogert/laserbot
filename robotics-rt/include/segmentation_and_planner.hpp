@@ -88,6 +88,8 @@ struct LaserWaypoint {
     Vec3 surfaceNormal;
     int passId = 0;
     UrJoints verifiedJoints{};
+    double contaminantSeverity = 0.6;
+    std::vector<UrJoints> safeBranches;
 };
 
 struct PlanningReport {
@@ -117,6 +119,7 @@ struct PlanningReport {
     SmartPatternRecommendation smartPattern;
     AmbientLightingDiagnostics lighting;
     std::vector<LaserWaypoint> trajectory;
+    std::vector<Vec3> obstacleCloudSample;
 };
 
 class SurfaceSegmentationAndPlanner {
@@ -697,7 +700,10 @@ public:
                 }
                 Vec3 avgPos  = it->second.sumPos / double(std::max(1, it->second.totalCount));
                 Vec3 avgNorm = it->second.sumNorm.normalized();
-                candidates.push_back({avgPos, avgNorm, passIdx, {}});
+                double sev = (it->second.isBuffer && it->second.targetCount == 0)
+                    ? 0.20
+                    : std::clamp(double(it->second.targetCount) / double(std::max(1, it->second.totalCount)), 0.35, 1.0);
+                candidates.push_back({avgPos, avgNorm, passIdx, {}, sev, {}});
                 passHasPoints = true;
             }
             if (passHasPoints) passIdx++;
@@ -729,6 +735,7 @@ public:
             }
             if (vd.approved()) {
                 candidates[i].verifiedJoints = vd.bestJoints;
+                candidates[i].safeBranches   = vd.safeBranches;
                 rep.trajectory.push_back(candidates[i]);
                 rep.approvedWaypoints++;
             } else {
@@ -738,6 +745,7 @@ public:
                 }
             }
         }
+        rep.obstacleCloudSample = obstacleCloud;
 
         return rep;
     }

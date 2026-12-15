@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  One-command Windows MSVC C++20 build, synthetic benchmark generation, 25-assertion test run,
+  One-command Windows MSVC C++20 build, synthetic benchmark generation, 32-assertion test run,
   and optional live 3D Production HMI startup for LaserBot (Big-Boi-Laser).
 
 .EXAMPLE
@@ -41,7 +41,7 @@ if (-not (Test-Path (Join-Path $testData '06_grease_grime_housing\06_grease_grim
     Write-Host "[2/4] Synthetic test_data already present." -ForegroundColor DarkGray
 }
 
-Write-Host "[3/4] Running 25-assertion modular verification suite..." -ForegroundColor Cyan
+Write-Host "[3/4] Running 32-assertion modular verification suite..." -ForegroundColor Cyan
 $livePly = Join-Path $sbDir 'live_uvc_capture_ur12_meters.ply'
 if (Test-Path $livePly) {
     & "$rtDir\tests\synthetic_pipeline_tests.exe" --test-data $testData --live-ply $livePly
