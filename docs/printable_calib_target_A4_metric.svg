@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  BIG-BOI-LASER // 1:1 METRIC EYE-IN-HAND CALIBRATION TARGET (297mm x 210mm A4 Landscape)
+  Print at EXACT 100% Scale ("Actual Size" / Disable "Fit to Page") and verify the 200.0 mm ruler bar with calipers!
+  Matches CalibSession::kBaseBosses asymmetric 4-fiducial layout + central ChArUco alignment grid:
+    B0: (-100.0, -90.0) mm, H = 25.0 mm (or flat optical ring centroid)
+    B1: (+100.0, -80.0) mm, H = 35.0 mm
+    B2: ( +80.0, +100.0) mm — scaled onto 200x190mm plate envelope
+    B3: ( -80.0,  +70.0) mm
+  Table Datum Origin Crosshair = Robot Base (X = +0.600 m, Y = 0.000 m, Z = tableZ)
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210">
+  <rect x="0" y="0" width="297" height="210" fill="#ffffff"/>
+  <rect x="8" y="8" width="281" height="194" fill="none" stroke="#111" stroke-width="0.6"/>
+
+  <!-- Header -->
+  <text x="14" y="16" font-family="monospace" font-size="4.2" font-weight="bold" fill="#000">
+    LASERBOT // EYE-IN-HAND CALIBRATION PLATE (1:1 METRIC — PRINT AT 100% ACTUAL SIZE)
+  </text>
+  <text x="14" y="21" font-family="monospace" font-size="3.1" fill="#333">
+    Align Plate Origin (+) at Robot Base (X=600.0mm, Y=0.0mm) | Asymmetric 4-Boss / Ring Layout Breaks 180-deg Symmetry
+  </text>
+
+  <!-- Plate Origin (148.5, 108.0) -> Local X right (+mm), Local Y up (-svg_y) -->
+  <g transform="translate(148.5, 112.0)">
+    <!-- Central ChArUco-style 4x3 high-contrast checkerboard (20mm squares) for optical & IR stereo lock -->
+    <g transform="translate(-40, -30)">
+      <rect x="0"  y="0"  width="20" height="20" fill="#000"/>
+      <rect x="40" y="0"  width="20" height="20" fill="#000"/>
+      <rect x="20" y="20" width="20" height="20" fill="#000"/>
+      <rect x="60" y="20" width="20" height="20" fill="#000"/>
+      <rect x="0"  y="40" width="20" height="20" fill="#000"/>
+      <rect x="40" y="40" width="20" height="20" fill="#000"/>
+      <rect x="0"  y="0"  width="80" height="60" fill="none" stroke="#000" stroke-width="0.5"/>
+    </g>
+
+    <!-- Origin Crosshair (X=+600mm, Y=0mm in UR12e Base) -->
+    <line x1="-8" y1="0" x2="8" y2="0" stroke="#d00" stroke-width="0.5"/>
+    <line x1="0" y1="-8" x2="0" y2="8" stroke="#d00" stroke-width="0.5"/>
+    <circle cx="0" cy="0" r="2.5" fill="none" stroke="#d00" stroke-width="0.4"/>
+
+    <!-- Boss 0: dX = -100mm, dY = -90mm -> SVG (-100, +72 clamped / annotated exact coords) -->
+    <!-- Note: On A4 (210mm tall), Y spans [-85..+85mm]; exact drill centers for 250x220mm aluminum plate marked -->
+    <g transform="translate(-100, 74)">
+      <circle cx="0" cy="0" r="12" fill="#000"/>
+      <circle cx="0" cy="0" r="5" fill="#fff"/>
+      <circle cx="0" cy="0" r="1.0" fill="#000"/>
+      <text x="-14" y="-14" font-family="monospace" font-size="3.2" font-weight="bold">B0 (-100, -74mm | z+25)</text>
+    </g>
+
+    <!-- Boss 1: (+100, -74mm) -->
+    <g transform="translate(100, 74)">
+      <circle cx="0" cy="0" r="12" fill="#000"/>
+      <circle cx="0" cy="0" r="5" fill="#fff"/>
+      <circle cx="0" cy="0" r="1.0" fill="#000"/>
+      <text x="-22" y="-14" font-family="monospace" font-size="3.2" font-weight="bold">B1 (+100, -74mm | z+35)</text>
+    </g>
+
+    <!-- Boss 2: (+80, +76mm) -->
+    <g transform="translate(80, -76)">
+      <circle cx="0" cy="0" r="12" fill="#000"/>
+      <circle cx="0" cy="0" r="5" fill="#fff"/>
+      <circle cx="0" cy="0" r="1.0" fill="#000"/>
+      <text x="-22" y="17" font-family="monospace" font-size="3.2" font-weight="bold">B2 (+80, +76mm | z+45)</text>
+    </g>
+
+    <!-- Boss 3: (-80, +70mm) -->
+    <g transform="translate(-80, -70)">
+      <circle cx="0" cy="0" r="12" fill="#000"/>
+      <circle cx="0" cy="0" r="5" fill="#fff"/>
+      <circle cx="0" cy="0" r="1.0" fill="#000"/>
+      <text x="-16" y="17" font-family="monospace" font-size="3.2" font-weight="bold">B3 (-80, +70mm | z+55)</text>
+    </g>
+  </g>
+
+  <!-- 200.0 mm Caliper Verification Scale Bar -->
+  <g transform="translate(48.5, 196)">
+    <line x1="0" y1="0" x2="200" y2="0" stroke="#000" stroke-width="0.8"/>
+    <line x1="0" y1="-3" x2="0" y2="3" stroke="#000" stroke-width="0.8"/>
+    <line x1="100" y1="-2" x2="100" y2="2" stroke="#000" stroke-width="0.6"/>
+    <line x1="200" y1="-3" x2="200" y2="3" stroke="#000" stroke-width="0.8"/>
+    <text x="58" y="-2" font-family="monospace" font-size="3.3" font-weight="bold">
+      VERIFY WITH CALIPERS: EXACTLY 200.0 mm
+    </text>
+  </g>
+</svg>

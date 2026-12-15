@@ -502,6 +502,81 @@ static void genGreaseGrimeHousing(const std::string& rootDir, uint64_t seed) {
         "PASS", areaCm2, "Gearbox housing with distinct Rust, Heavy Grease/Oil halo, Dirt/Grime, and 50mm bearing bore");
 }
 
+// 7. Large 1.50m Automotive Door Lower Rocker Panel (3 Overlapping MIRACO Views -> Stitched + 3 Mobile Tank Stops)
+static void genCarDoorMultiView(const std::string& rootDir, uint64_t seed) {
+    std::string outDir = rootDir + "/07_car_door_3view";
+    fs::create_directories(outDir);
+
+    // Full-length 1.50m (Y in [-0.75m, +0.75m]) gently crowned 0.8mm automotive outer door skin
+    // with lower rocker road-salt rust + tar/grime band and a stamped door-handle recess void!
+    std::vector<PlyVertexRGBA> worldDoor;
+    const double pitch = 0.0040;
+    addWorktable(worldDoor, 0.70, 0.008, 0.35, 0.90, -0.85, 0.85);
+
+    for (double x = 0.50; x <= 0.76; x += pitch) {
+        for (double y = -0.74; y <= 0.74; y += pitch) {
+            // Stamped door-handle cutout at x in [0.68, 0.73], y in [0.18, 0.34]
+            if (x >= 0.68 && x <= 0.73 && y >= 0.18 && y <= 0.34) continue;
+
+            double dx = x - 0.63;
+            double z = -0.44 - 0.18 * dx * dx; // Subtle automotive door-skin crown
+            Vec3 n = Vec3{0.36 * dx, 0.0, 1.0}.normalized();
+
+            // Lower rocker rust + tar grime band spanning the ENTIRE 1.44m length (impossible from 1 stationary UR12e FOV!)
+            bool inRockerRust = (x >= 0.52 && x <= 0.61 && y >= -0.70 && y <= 0.70);
+            bool inRoadGrime  = (x >  0.61 && x <= 0.65 && y >= -0.68 && y <= 0.68);
+            uint8_t r = 186, g = 190, b = 195, ir = 200;
+            if (inRockerRust) { r = 166; g = 62; b = 36; ir = 88; }
+            else if (inRoadGrime) { r = 98; g = 92; b = 80; ir = 118; }
+
+            worldDoor.push_back({float(x), float(y), float(z), float(n.x), float(n.y), float(n.z), r, g, b, ir});
+        }
+    }
+
+    // Capture from 3 overlapping mobile-tank / robot viewpoints along Y: y_cam = -0.48m, 0.00m, +0.48m
+    // Each MIRACO Far-Mode view sees a ~0.68m lateral window (30% overlap between adjacent views!)
+    const double viewCentersY[3] = {-0.48, 0.00, +0.48};
+    Mat4 T_fs = defaultFlangeToScanner();
+    std::mt19937_64 rng(seed + 70);
+    std::normal_distribution<double> zNoise(0.0, 0.00010); // 0.10 mm realistic MIRACO Far-Mode precision
+
+    for (int v = 0; v < 3; ++v) {
+        double yc = viewCentersY[v];
+        Mat4 T_world_base = Mat4::identity();
+        T_world_base(1, 3) = yc + 0.16; // Parked tracked-tank Y stop
+        Mat4 T_world_scanner = Mat4::lookAtOpticalZ({0.32, yc, +0.05}, {0.62, yc, -0.44});
+        Mat4 T_base_flange = T_world_base.rigidInverse() * T_world_scanner * T_fs.rigidInverse();
+        Mat4 T_scanner_world = T_world_scanner.rigidInverse();
+
+        std::vector<PlyVertexRGBA> viewScan;
+        for (const auto& wp : worldDoor) {
+            if (std::fabs(double(wp.y) - yc) > 0.36) continue; // Realistic 720mm wide Far-Mode frustum clip!
+            Vec3 ps = T_scanner_world.transformPoint({wp.x, wp.y, wp.z + float(zNoise(rng))});
+            Vec3 ns = T_scanner_world.transformVector({wp.nx, wp.ny, wp.nz}).normalized();
+            viewScan.push_back({float(ps.x), float(ps.y), float(ps.z), float(ns.x), float(ns.y), float(ns.z), wp.r, wp.g, wp.b, wp.a});
+        }
+
+        char plyBuf[64], jsBuf[64];
+        std::snprintf(plyBuf, sizeof(plyBuf), "/view_%02d.ply", v);
+        std::snprintf(jsBuf,  sizeof(jsBuf),  "/view_%02d_pose.json", v);
+        saveBinaryPly(outDir + plyBuf, viewScan);
+
+        auto dumpMat = [](std::ofstream& f, const char* key, const Mat4& M, bool comma) {
+            f << "  \"" << key << "\": [";
+            for (int i = 0; i < 16; ++i) f << M.m[size_t(i)] << (i < 15 ? ", " : "");
+            f << "]" << (comma ? "," : "") << "\n";
+        };
+        std::ofstream jf(outDir + jsBuf);
+        jf << std::fixed << std::setprecision(7) << "{\n";
+        dumpMat(jf, "T_world_base", T_world_base, true);
+        dumpMat(jf, "T_base_flange", T_base_flange, true);
+        dumpMat(jf, "T_flange_scanner", T_fs, true);
+        dumpMat(jf, "T_flange_laser", defaultFlangeToLaser(), false);
+        jf << "}\n";
+    }
+    std::printf("[GEN] 07_car_door_3view      -> 3 overlapping views of 1.50m car door -> %s\n", outDir.c_str());
+}
+
 int main(int argc, char** argv) {
     std::string outDir = "test_data";
     uint64_t seed = 42;
@@ -518,6 +593,7 @@ int main(int argc, char** argv) {
     genCollisionTrap(outDir, seed, false);
     genCalibrationDataset(outDir, seed);
     genGreaseGrimeHousing(outDir, seed);
+    genCarDoorMultiView(outDir, seed);
     std::printf("=== All synthetic benchmark scenes generated in %s ===\n", outDir.c_str());
     return 0;
 }

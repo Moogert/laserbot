@@ -36,6 +36,57 @@ struct LaserHeadSpec {
     double lensTempLimitC = 50.0;
 };
 
+// Modular Subsystem Feature Switches for Component-by-Component & Combo Bench Testing
+struct SubsystemToggles {
+    // Vision & Segmentation Layer
+    bool domainInfill      = true; // Mixed Sparse-Z+RGB solar washout completion & Low-Light 850nm NIR gain
+    bool bufferDilation    = true; // Surface-constrained coplanar overscan buffer (+8mm default)
+    bool smartPattern      = true; // Auto-select RelFar FWH20 galvo waveform 0..8, width, step, power
+
+    // Kinematics & Trajectory Physics Layer
+    bool viterbiContinuity = true; // Global Viterbi DP across IK branches (false = stateless per-waypoint IK)
+    bool leadInOutRapids   = true; // Tangent 15-18mm non-emitting Lead-In/Out + +45mm Air-Rapid retracts
+    bool thermalSkipPass   = true; // Interleaved skip-pass knitting (false = sequential 0,1,2... pass order)
+    bool feedModulation    = true; // 1D per-waypoint contaminant density speed scaling + 1kHz sensor law
+
+    // Closed-Loop & Sim-Bench Isolation Layer
+    bool autoTouchup       = true; // Post-pass Verify auto-plans micro-touchup on residual islands (false = 1-pass open-loop)
+    bool collisionGate     = true; // Obstacle/table/beam-occlusion gate (if false: SIM BENCH VISUALIZATION ONLY; live laser locked!)
+
+    static SubsystemToggles allOn() { return SubsystemToggles{}; }
+
+    static SubsystemToggles bareMinimal() {
+        SubsystemToggles t;
+        t.domainInfill      = false;
+        t.bufferDilation    = false;
+        t.smartPattern      = false;
+        t.viterbiContinuity = false;
+        t.leadInOutRapids   = false;
+        t.thermalSkipPass   = false;
+        t.feedModulation    = false;
+        t.autoTouchup       = false;
+        t.collisionGate     = true; // Keep safety collision gate ON unless explicitly bypassed for sim viz
+        return t;
+    }
+
+    static SubsystemToggles visionOnly() {
+        SubsystemToggles t = bareMinimal();
+        t.domainInfill   = true;
+        t.bufferDilation = true;
+        t.smartPattern   = true;
+        return t;
+    }
+
+    static SubsystemToggles motionOnly() {
+        SubsystemToggles t = bareMinimal();
+        t.viterbiContinuity = true;
+        t.leadInOutRapids   = true;
+        t.thermalSkipPass   = true;
+        t.feedModulation    = true;
+        return t;
+    }
+};
+
 struct CellConfig {
     std::string activeRobotId = "ur12e";
     double tableZM = -0.55;

@@ -105,6 +105,8 @@ struct PlanningReport {
     size_t candidateWaypoints = 0;
     size_t voidMaskedWaypoints = 0;
     size_t approvedWaypoints = 0;
+    size_t simBypassedFaults = 0;  // Count of collision/occlusion faults visualized when collisionGate == false
+    bool simBenchBypassActive = false;
     bool allWaypointsApproved = false;
     std::string firstFaultReason = "NONE";
     double minObstacleClearanceMm = 1e9;
@@ -372,9 +374,11 @@ public:
         bool useSmartPattern = false,
         PerceptionDomain requestedDomain = PerceptionDomain::AutoAdaptive,
         const ContaminantFilterConfig& filter = ContaminantFilterConfig{},
-        std::vector<uint8_t>* perPointClassOut = nullptr)
+        std::vector<uint8_t>* perPointClassOut = nullptr,
+        const SubsystemToggles& toggles = SubsystemToggles{})
     {
         PlanningReport rep;
+        rep.simBenchBypassActive = !toggles.collisionGate;
         rep.totalBasePoints = scannerCloud.size();
         if (perPointClassOut) perPointClassOut->assign(scannerCloud.size(), CONTAM_NONE);
         if (scannerCloud.empty()) {
@@ -426,7 +430,7 @@ public:
         }
         rep.lighting.activeDomain = activeDom;
 
-        const double lumaGain = (activeDom == PerceptionDomain::LowLightActiveIr)
+        const double lumaGain = (toggles.domainInfill && activeDom == PerceptionDomain::LowLightActiveIr)
             ? std::clamp(135.0 / std::max(8.0, rep.lighting.rgbLumaMean), 1.5, 9.0)
             : 1.0;
 
@@ -544,8 +548,9 @@ public:
             return rep;
         }
 
-        // 2b. Daylight Mixed-Domain Sparse-Depth + RGB Completion
-        if (activeDom == PerceptionDomain::MixedSparseDepthRgb || activeDom == PerceptionDomain::RgbOnlyMetricPrior) {
+        // 2b. Daylight Mixed-Domain Sparse-Depth + RGB Completion (can be switched OFF via toggles.domainInfill)
+        if (toggles.domainInfill &&
+            (activeDom == PerceptionDomain::MixedSparseDepthRgb || activeDom == PerceptionDomain::RgbOnlyMetricPrior)) {
             int ixMin = int(std::floor(minTx / kCellM)), ixMax = int(std::floor(maxTx / kCellM));
             int iyMin = int(std::floor(minTy / kCellM)), iyMax = int(std::floor(maxTy / kCellM));
             std::vector<std::pair<GridKey, CellData>> infilled;
@@ -598,10 +603,8 @@ public:
             rep.lighting.infilledCells = infilled.size();
         }
 
-        // 2c. Surface-Constrained Buffer Dilation / Erosion (`filter.bufferMm`):
-        // Positive bufferMm (+5..+30mm) dilates cleaning zone onto adjacent SOLID METAL cells inside the Moddable Boundary
-        // (never dilating into bolt holes or off part edges!). Negative bufferMm (-5..-15mm) erodes shy of edges!
-        int bufCells = int(std::round(filter.bufferMm / (kCellM * 1000.0)));
+        // 2c. Surface-Constrained Buffer Dilation / Erosion (`filter.bufferMm`, switchable via toggles.bufferDilation):
+        int bufCells = toggles.bufferDilation ? int(std::round(filter.bufferMm / (kCellM * 1000.0))) : 0;
         if (bufCells > 0) {
             std::vector<GridKey> seedKeys;
             seedKeys.reserve(surfaceGrid.size());
@@ -671,8 +674,9 @@ public:
             surfaceGrid, minTx, maxTx, minTy, maxTy, kCellM,
             rep.rustClassPoints, rep.greaseClassPoints, rep.grimeClassPoints);
 
-        double requestedStepM = useSmartPattern ? (rep.smartPattern.stepoverMm * 0.001) : swathWidthM;
-        bool hasCreaseOrVoid = (rep.smartPattern.normalSpreadDeg > 20.0 || rep.smartPattern.voidRatio > 0.15);
+        bool applySmart = useSmartPattern && toggles.smartPattern;
+        double requestedStepM = applySmart ? (rep.smartPattern.stepoverMm * 0.001) : swathWidthM;
+        bool hasCreaseOrVoid = toggles.smartPattern && (rep.smartPattern.normalSpreadDeg > 20.0 || rep.smartPattern.voidRatio > 0.15);
         double effectiveStepoverM = hasCreaseOrVoid ? std::min(requestedStepM, 0.020) : requestedStepM;
         rep.effectiveStepoverMm = effectiveStepoverM * 1000.0;
 
@@ -738,6 +742,14 @@ public:
                 candidates[i].safeBranches   = vd.safeBranches;
                 rep.trajectory.push_back(candidates[i]);
                 rep.approvedWaypoints++;
+            } else if (!toggles.collisionGate && vd.ikReachable) {
+                // Bench Sim Bypass: allow 3D visual inspection of colliding/occluded poses while flagging fault!
+                candidates[i].verifiedJoints = vd.bestJoints;
+                candidates[i].safeBranches   = {vd.bestJoints};
+                rep.trajectory.push_back(candidates[i]);
+                rep.approvedWaypoints++;
+                rep.simBypassedFaults++;
+                if (rep.firstFaultReason == "NONE") rep.firstFaultReason = vd.faultReason;
             } else {
                 rep.allWaypointsApproved = false;
                 if (rep.firstFaultReason == "NONE") {

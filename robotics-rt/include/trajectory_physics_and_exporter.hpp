@@ -244,11 +244,19 @@ public:
         for (size_t k = 0; k < N; ++k) {
             wps[k].verifiedJoints = wps[k].candidateBranches[size_t(chosen[k])];
         }
+        computeScheduleKinematicsMetrics(sched, true);
+    }
 
-        // Unwrap continuous joint angles & measure maximum in-pass vs rapid joint jump
+    static void computeScheduleKinematicsMetrics(ProductionSchedule& sched, bool unwrapContinuous) {
+        auto& wps = sched.waypoints;
+        const size_t N = wps.size();
         sched.maxInPassJointJumpDeg = 0.0;
         sched.maxTotalJointJumpDeg  = 0.0;
         sched.estimatedCycleSec     = 0.0;
+        if (N <= 1) {
+            sched.viterbiContinuityOk = true;
+            return;
+        }
 
         for (size_t k = 1; k < N; ++k) {
             const bool inPass =
@@ -260,10 +268,11 @@ public:
             for (int j = 0; j < 6; ++j) {
                 double dq = Ur12eKinematicsAndCollision::wrapPi(
                     wps[k].verifiedJoints.q[size_t(j)] - wps[k - 1].verifiedJoints.q[size_t(j)]);
-                double unwrapped = wps[k - 1].verifiedJoints.q[size_t(j)] + dq;
-                // Keep within UR +/-2*pi range and QBH J6 limit
-                if (j < 5 && std::fabs(unwrapped) < 6.15) {
-                    wps[k].verifiedJoints.q[size_t(j)] = unwrapped;
+                if (unwrapContinuous) {
+                    double unwrapped = wps[k - 1].verifiedJoints.q[size_t(j)] + dq;
+                    if (j < 5 && std::fabs(unwrapped) < 6.15) {
+                        wps[k].verifiedJoints.q[size_t(j)] = unwrapped;
+                    }
                 }
                 stepMaxRad = std::max(stepMaxRad, std::fabs(dq));
             }
@@ -289,14 +298,17 @@ public:
         const std::vector<Vec3>& obstacleCloud,
         double tableZ,
         double standoffM,
-        const RobotProfile& prof)
+        const RobotProfile& prof,
+        const SubsystemToggles& toggles = SubsystemToggles{})
     {
         ProductionSchedule sched;
         sched.recipe = recipe;
         sched.dryRunRedGuide = dryRunRedGuide;
-        sched.effectivePowerPct = std::min(plan.smartPattern.powerPct, recipe.maxPowerPct);
+        sched.effectivePowerPct = toggles.smartPattern
+            ? std::min(plan.smartPattern.powerPct, recipe.maxPowerPct)
+            : recipe.maxPowerPct;
 
-        if (!plan.allWaypointsApproved || plan.trajectory.empty()) {
+        if ((!plan.allWaypointsApproved && !plan.simBenchBypassActive) || plan.trajectory.empty()) {
             return sched;
         }
 
@@ -311,8 +323,9 @@ public:
             }
         }
 
-        // Apply thermal skip-pass interleaving
-        std::vector<int> rawOrder = buildThermalSkipPassOrder(numPasses, recipe.skipStride);
+        // Apply thermal skip-pass interleaving (or sequential stride=1 when toggles.thermalSkipPass == false)
+        int effectiveStride = toggles.thermalSkipPass ? recipe.skipStride : 1;
+        std::vector<int> rawOrder = buildThermalSkipPassOrder(numPasses, effectiveStride);
         for (int pid : rawOrder) {
             if (!rawPasses[size_t(pid)].empty()) sched.orderedPassIds.push_back(pid);
         }
@@ -358,40 +371,40 @@ public:
                 if (d.norm() > 1e-5) tEnd = d.normalized();
             }
 
-            // 1. AIR_RAPID approach above lead-in start (Laser Gate strictly OFF)
+            // 1. AIR_RAPID + 2. LEAD_IN (enabled when toggles.leadInOutRapids == true)
             Vec3 desiredLeadInSurf = firstWp.surfacePt - tStart * leadM;
-            Vec3 rapidInPt = firstWp.surfacePt + nFirst * retractM;
-            std::vector<UrJoints> rapidInBranches;
-            if (!solveNonEmittingBranches(desiredLeadInSurf, nFirst, retractM, T_flange_laser, T_flange_scanner,
-                                          obstacleCloud, tableZ, standoffM, prof, rapidInPt, rapidInBranches)) {
-                rapidInBranches = firstWp.safeBranches.empty()
-                    ? std::vector<UrJoints>{firstWp.verifiedJoints}
-                    : firstWp.safeBranches;
-                rapidInPt = firstWp.surfacePt + nFirst * retractM;
-            }
-            sched.waypoints.push_back(ProductionWaypoint{
-                rapidInPt, nFirst, pid, int(ordIdx), WaypointPhase::AirRapid,
-                false, dryRunRedGuide, recipe.rapidSpeedMmS, 0.0,
-                rapidInBranches.front(), rapidInBranches
-            });
-
-            // 2. LEAD_IN tangent acceleration ramp onto surface (Laser Gate strictly OFF while accelerating!)
-            Vec3 leadInPt = desiredLeadInSurf;
-            std::vector<UrJoints> leadInBranches;
-            if (solveNonEmittingBranches(desiredLeadInSurf, nFirst, 0.0, T_flange_laser, T_flange_scanner,
-                                         obstacleCloud, tableZ, standoffM, prof, leadInPt, leadInBranches)) {
+            if (toggles.leadInOutRapids) {
+                Vec3 rapidInPt = firstWp.surfacePt + nFirst * retractM;
+                std::vector<UrJoints> rapidInBranches;
+                if (!solveNonEmittingBranches(desiredLeadInSurf, nFirst, retractM, T_flange_laser, T_flange_scanner,
+                                              obstacleCloud, tableZ, standoffM, prof, rapidInPt, rapidInBranches)) {
+                    rapidInBranches = firstWp.safeBranches.empty()
+                        ? std::vector<UrJoints>{firstWp.verifiedJoints}
+                        : firstWp.safeBranches;
+                    rapidInPt = firstWp.surfacePt + nFirst * retractM;
+                }
                 sched.waypoints.push_back(ProductionWaypoint{
-                    leadInPt, nFirst, pid, int(ordIdx), WaypointPhase::LeadIn,
-                    false, dryRunRedGuide, recipe.cruiseSpeedMmS, 0.0,
-                    leadInBranches.front(), leadInBranches
+                    rapidInPt, nFirst, pid, int(ordIdx), WaypointPhase::AirRapid,
+                    false, dryRunRedGuide, recipe.rapidSpeedMmS, 0.0,
+                    firstWp.verifiedJoints, rapidInBranches
                 });
+
+                Vec3 leadInPt = desiredLeadInSurf;
+                std::vector<UrJoints> leadInBranches;
+                if (solveNonEmittingBranches(desiredLeadInSurf, nFirst, 0.0, T_flange_laser, T_flange_scanner,
+                                             obstacleCloud, tableZ, standoffM, prof, leadInPt, leadInBranches)) {
+                    sched.waypoints.push_back(ProductionWaypoint{
+                        leadInPt, nFirst, pid, int(ordIdx), WaypointPhase::LeadIn,
+                        false, dryRunRedGuide, recipe.cruiseSpeedMmS, 0.0,
+                        leadInBranches.front(), leadInBranches
+                    });
+                }
             }
 
             // 3. LASER_CRUISE constant-velocity window (Laser Gate ON in Live mode, OFF in Red-Guide Dry Run!)
             for (const auto& cwp : passPts) {
                 double sev = std::clamp(cwp.contaminantSeverity, 0.0, 1.0);
-                // Closed-loop 1D feedrate scaling: slow down up to 18% on thick rust/grease cores, speed up 15% on light buffer halo
-                double speedScale = 1.15 - 0.33 * sev;
+                double speedScale = toggles.feedModulation ? (1.15 - 0.33 * sev) : 1.0;
                 double cruiseFeed = std::clamp(recipe.cruiseSpeedMmS * speedScale, 25.0, 250.0);
                 std::vector<UrJoints> br = cwp.safeBranches.empty()
                     ? std::vector<UrJoints>{cwp.verifiedJoints}
@@ -399,45 +412,50 @@ public:
                 sched.waypoints.push_back(ProductionWaypoint{
                     cwp.surfacePt, cwp.surfaceNormal.normalized(), pid, int(ordIdx), WaypointPhase::LaserCruise,
                     !dryRunRedGuide, dryRunRedGuide, cruiseFeed, sev,
-                    br.front(), br
+                    cwp.verifiedJoints, br
                 });
             }
 
-            // 4. LEAD_OUT tangent deceleration ramp past pass end (Laser Gate turns OFF BEFORE robot decelerates!)
-            Vec3 desiredLeadOutSurf = lastWp.surfacePt + tEnd * leadM;
-            Vec3 leadOutPt = desiredLeadOutSurf;
-            std::vector<UrJoints> leadOutBranches;
-            if (solveNonEmittingBranches(desiredLeadOutSurf, nLast, 0.0, T_flange_laser, T_flange_scanner,
-                                         obstacleCloud, tableZ, standoffM, prof, leadOutPt, leadOutBranches)) {
+            // 4. LEAD_OUT + 5. AIR_RAPID (enabled when toggles.leadInOutRapids == true)
+            if (toggles.leadInOutRapids) {
+                Vec3 desiredLeadOutSurf = lastWp.surfacePt + tEnd * leadM;
+                Vec3 leadOutPt = desiredLeadOutSurf;
+                std::vector<UrJoints> leadOutBranches;
+                if (solveNonEmittingBranches(desiredLeadOutSurf, nLast, 0.0, T_flange_laser, T_flange_scanner,
+                                             obstacleCloud, tableZ, standoffM, prof, leadOutPt, leadOutBranches)) {
+                    sched.waypoints.push_back(ProductionWaypoint{
+                        leadOutPt, nLast, pid, int(ordIdx), WaypointPhase::LeadOut,
+                        false, dryRunRedGuide, recipe.cruiseSpeedMmS, 0.0,
+                        leadOutBranches.front(), leadOutBranches
+                    });
+                }
+
+                Vec3 rapidOutPt = lastWp.surfacePt + nLast * retractM;
+                std::vector<UrJoints> rapidOutBranches;
+                if (!solveNonEmittingBranches(desiredLeadOutSurf, nLast, retractM, T_flange_laser, T_flange_scanner,
+                                              obstacleCloud, tableZ, standoffM, prof, rapidOutPt, rapidOutBranches)) {
+                    rapidOutBranches = lastWp.safeBranches.empty()
+                        ? std::vector<UrJoints>{lastWp.verifiedJoints}
+                        : lastWp.safeBranches;
+                    rapidOutPt = lastWp.surfacePt + nLast * retractM;
+                }
                 sched.waypoints.push_back(ProductionWaypoint{
-                    leadOutPt, nLast, pid, int(ordIdx), WaypointPhase::LeadOut,
-                    false, dryRunRedGuide, recipe.cruiseSpeedMmS, 0.0,
-                    leadOutBranches.front(), leadOutBranches
+                    rapidOutPt, nLast, pid, int(ordIdx), WaypointPhase::AirRapid,
+                    false, dryRunRedGuide, recipe.rapidSpeedMmS, 0.0,
+                    lastWp.verifiedJoints, rapidOutBranches
                 });
             }
-
-            // 5. AIR_RAPID normal lift to safe clearance plane (Laser Gate strictly OFF)
-            Vec3 rapidOutPt = lastWp.surfacePt + nLast * retractM;
-            std::vector<UrJoints> rapidOutBranches;
-            if (!solveNonEmittingBranches(desiredLeadOutSurf, nLast, retractM, T_flange_laser, T_flange_scanner,
-                                          obstacleCloud, tableZ, standoffM, prof, rapidOutPt, rapidOutBranches)) {
-                rapidOutBranches = lastWp.safeBranches.empty()
-                    ? std::vector<UrJoints>{lastWp.verifiedJoints}
-                    : lastWp.safeBranches;
-                rapidOutPt = lastWp.surfacePt + nLast * retractM;
-            }
-            sched.waypoints.push_back(ProductionWaypoint{
-                rapidOutPt, nLast, pid, int(ordIdx), WaypointPhase::AirRapid,
-                false, dryRunRedGuide, recipe.rapidSpeedMmS, 0.0,
-                rapidOutBranches.front(), rapidOutBranches
-            });
 
             prevPassExitPt = lastWp.surfacePt;
             hasPrevExit = true;
         }
 
-        // Run Viterbi DP across all waypoints to lock smooth, flip-free IK trajectories
-        solveViterbiJointContinuity(sched);
+        // Run Viterbi DP across all waypoints (or evaluate stateless per-waypoint IK if toggled OFF for A/B comparison!)
+        if (toggles.viterbiContinuity) {
+            solveViterbiJointContinuity(sched);
+        } else {
+            computeScheduleKinematicsMetrics(sched, false);
+        }
         return sched;
     }
 

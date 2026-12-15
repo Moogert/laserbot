@@ -30,6 +30,8 @@
 #include "../../include/ur12_kinematics_collision.hpp"
 #include "../../include/segmentation_and_planner.hpp"
 #include "../../include/trajectory_physics_and_exporter.hpp"
+#include "../../include/large_object_stitcher_and_zones.hpp"
+#include "../../include/closed_loop_sensor_modulator.hpp"
 #include "../../include/bwt_safety_fsm.hpp"
 
 #include <cstdio>
@@ -262,6 +264,7 @@ struct OperatorSessionState {
 
     std::string activeRecipeId = "structural_steel";
     bool dryRunRedGuide        = false;
+    SubsystemToggles toggles{};
     ProductionSchedule prodSchedule;
     VerifyTouchupAudit qaAudit;
 
@@ -368,6 +371,48 @@ struct OperatorSessionState {
             } else {
                 BB_LOG_ERROR("UVC", "Live MIRACO PLY missing at: " + livePlyPath);
             }
+        } else if (sceneName.rfind("07_car_door_z", 0) == 0) {
+            int zoneIdx = std::clamp(int(sceneName.back() - '0'), 0, 2);
+            std::string cDir = testDataDir + "/07_car_door_3view";
+            std::vector<MultiViewCapture> views(3);
+            Mat4 calFs = T_fs;
+            for (int v = 0; v < 3; ++v) {
+                char pb[64], jb[64];
+                std::snprintf(pb, sizeof(pb), "/view_%02d.ply", v);
+                std::snprintf(jb, sizeof(jb), "/view_%02d_pose.json", v);
+                std::string meta = readFileBytes(cDir + jb);
+                if (!meta.empty()) {
+                    views[size_t(v)].T_world_base  = parseJsonMat4(meta, "T_world_base");
+                    views[size_t(v)].T_base_flange = parseJsonMat4(meta, "T_base_flange");
+                    if (v == 0) calFs = parseJsonMat4(meta, "T_flange_scanner");
+                }
+                loadBinaryPly(cDir + pb, views[size_t(v)].cloudInScanner);
+            }
+            size_t rawCnt = 0;
+            double overlapRms = 0.0;
+            auto fusedWorld = LargeObjectStitcherAndZonePlanner::fuseMultiViewCaptures(views, calFs, 0.0035, rawCnt, overlapRms);
+
+            // Parked mobile tracked-tank stop along Y (-0.48m, 0.00m, +0.48m), offset by +0.16m so zone sits at local Y=-0.16m
+            const double zoneCentersWorldY[3] = {-0.48, 0.00, +0.48};
+            double tankWorldY = zoneCentersWorldY[zoneIdx] + 0.16;
+            rawScan.reserve(fusedWorld.size());
+            for (auto pt : fusedWorld) {
+                pt.y = float(double(pt.y) - tankWorldY);
+                rawScan.push_back(pt);
+            }
+            T_bf = T_fs.rigidInverse();
+
+            if (!contamFilter.customBoundary) {
+                contamFilter.customBoundary = true;
+                contamFilter.boundMinX = 0.49;
+                contamFilter.boundMaxX = 0.74;
+                contamFilter.boundMinY = -0.16 - 0.26;
+                contamFilter.boundMaxY = -0.16 + 0.26;
+                activeRecipeId = "auto_sheet_08mm";
+            }
+            BB_LOG_INFO("STITCH", "Fused 3-view 1.50m Car Door (" + std::to_string(rawCnt) + " raw -> " +
+                std::to_string(rawScan.size()) + " surfels, RMS=" + std::to_string(overlapRms) +
+                "mm) | Tank Stop Zone #" + std::to_string(zoneIdx) + " (tankY=" + std::to_string(tankWorldY) + "m)");
         } else {
             std::string dir = testDataDir + "/" + sceneName;
             std::string metaPath = dir + "/" + sceneName + "_capture_pose.json";
@@ -396,9 +441,9 @@ struct OperatorSessionState {
         plan = SurfaceSegmentationAndPlanner::runPipeline(
             rawScan, T_bf, T_fs, T_fl, cfg.tableZM,
             currentSwathMm * 0.001, 0.015, cfg.laser.focalStandoffM, prof,
-            smartPatternEnabled, requestedDomain, contamFilter, &perPointClass);
+            smartPatternEnabled && toggles.smartPattern, requestedDomain, contamFilter, &perPointClass, toggles);
 
-        if (smartPatternEnabled && plan.targetRustPoints > 0) {
+        if (smartPatternEnabled && toggles.smartPattern && plan.targetRustPoints > 0) {
             activeWaveformSlot = plan.smartPattern.waveformSlot;
             activeScanWidthMm  = plan.smartPattern.scanWidthMm;
             currentSwathMm     = plan.smartPattern.stepoverMm;
@@ -418,7 +463,7 @@ struct OperatorSessionState {
 
         prodSchedule = TrajectoryPhysicsEngine::compileSchedule(
             plan, recipe, dryRunRedGuide, T_fl, T_fs,
-            plan.obstacleCloudSample, cfg.tableZM, cfg.laser.focalStandoffM, prof);
+            plan.obstacleCloudSample, cfg.tableZM, cfg.laser.focalStandoffM, prof, toggles);
         computeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
         qaAudit.maxAllowedPasses = recipe.maxPasses;
@@ -430,7 +475,9 @@ struct OperatorSessionState {
             qaAudit.cycleVerdict         = qaAudit.verifiedClean ? "VERIFIED_CLEAN" : "UNCLEANED";
         }
 
-        if (qaAudit.verifiedClean && qaAudit.passIteration > 0) {
+        if (!toggles.collisionGate) {
+            fsmState = "SIM_BYPASS";
+        } else if (qaAudit.verifiedClean && qaAudit.passIteration > 0) {
             fsmState = "VERIFIED_CLEAN";
         } else if (qaAudit.passCapReached) {
             fsmState = "PASS_CAP_STOP";
@@ -462,7 +509,7 @@ struct OperatorSessionState {
     bool runZapAndVerifyUnlocked(std::string& errOut) {
         RecipeProfile recipe = getRecipeById(activeRecipeId);
         if (dryRunRedGuide) {
-            if (!plan.allWaypointsApproved && !qaAudit.verifiedClean) {
+            if (!plan.allWaypointsApproved && !plan.simBenchBypassActive && !qaAudit.verifiedClean) {
                 errOut = "Cannot Dry-Run blocked trajectory (" + plan.firstFaultReason + ")";
                 return false;
             }
@@ -474,6 +521,11 @@ struct OperatorSessionState {
                 TrajectoryPhysicsEngine::writeQaAuditJson(qaAuditJsonPath, currentScene, cfg.activeRobotId, prodSchedule, qaAudit);
             }
             return true;
+        }
+
+        if (!toggles.collisionGate) {
+            errOut = "SIM_BENCH_BYPASS_ACTIVE: Re-enable Collision Gate in MODULES tab before live laser emission";
+            return false;
         }
 
         if (!bwt.isShutterSafeForLaser()) {
@@ -542,6 +594,12 @@ struct OperatorSessionState {
             fsmState               = "PASS_CAP_STOP";
             BB_LOG_WARN("QA", "Pass #" + std::to_string(qaAudit.passIteration) + " reached thermal pass cap (" +
                 std::to_string(qaAudit.cleanlinessPct) + "% clean; " + std::to_string(qaAudit.remainingDirtyPoints) + " residual pts)");
+        } else if (!toggles.autoTouchup) {
+            qaAudit.verifiedClean = false;
+            qaAudit.cycleVerdict  = "SINGLE_PASS_DONE";
+            fsmState              = "SINGLE_PASS_DONE";
+            BB_LOG_INFO("QA", "Pass #" + std::to_string(qaAudit.passIteration) + " Single-Pass Bench Done (" +
+                std::to_string(qaAudit.cleanlinessPct) + "% clean; autoTouchup=OFF)");
         } else {
             qaAudit.verifiedClean = false;
             qaAudit.cycleVerdict  = "TOUCHUP_PLANNED";
@@ -604,10 +662,12 @@ struct OperatorSessionState {
         auto outStr = [](OutputState s) {
             return s == OutputState::OFF ? "OFF" : (s == OutputState::ON ? "ON" : "UNKNOWN");
         };
-        bool gateOk = (plan.allWaypointsApproved || qaAudit.verifiedClean) && bwt.isShutterSafeForLaser();
-        std::string gateReason = !bwt.isShutterSafeForLaser()
-            ? ("MIRACO_SHIELD_" + std::string(bwt.shutterStateName()))
-            : (qaAudit.verifiedClean ? "VERIFIED_CLEAN" : plan.firstFaultReason);
+        bool gateOk = toggles.collisionGate && (plan.allWaypointsApproved || qaAudit.verifiedClean) && bwt.isShutterSafeForLaser();
+        std::string gateReason = !toggles.collisionGate
+            ? "SIM_BYPASS_ACTIVE (DRY-RUN ONLY)"
+            : (!bwt.isShutterSafeForLaser()
+                ? ("MIRACO_SHIELD_" + std::string(bwt.shutterStateName()))
+                : (qaAudit.verifiedClean ? "VERIFIED_CLEAN" : plan.firstFaultReason));
 
         std::ostringstream os;
         os << std::fixed << std::setprecision(3)
@@ -689,6 +749,18 @@ struct OperatorSessionState {
            << "    \"clean_pct\": " << qaAudit.cleanlinessPct << ",\n"
            << "    \"verified_clean\": " << (qaAudit.verifiedClean ? "true" : "false") << ",\n"
            << "    \"verdict\": \"" << qaAudit.cycleVerdict << "\"\n"
+           << "  },\n"
+           << "  \"toggles\": {\n"
+           << "    \"domain_infill\": " << (toggles.domainInfill ? "true" : "false") << ",\n"
+           << "    \"buffer_dilation\": " << (toggles.bufferDilation ? "true" : "false") << ",\n"
+           << "    \"smart_pattern\": " << (toggles.smartPattern ? "true" : "false") << ",\n"
+           << "    \"viterbi_ik\": " << (toggles.viterbiContinuity ? "true" : "false") << ",\n"
+           << "    \"lead_in_out\": " << (toggles.leadInOutRapids ? "true" : "false") << ",\n"
+           << "    \"skip_pass\": " << (toggles.thermalSkipPass ? "true" : "false") << ",\n"
+           << "    \"feed_mod\": " << (toggles.feedModulation ? "true" : "false") << ",\n"
+           << "    \"auto_touchup\": " << (toggles.autoTouchup ? "true" : "false") << ",\n"
+           << "    \"collision_gate\": " << (toggles.collisionGate ? "true" : "false") << ",\n"
+           << "    \"sim_bypassed_faults\": " << plan.simBypassedFaults << "\n"
            << "  },\n"
            << "  \"audit_log\": [";
         const auto& logs = bwt.auditLog();
@@ -1031,6 +1103,7 @@ int main(int argc, char** argv) {
             std::string sc  = extractJsonStr(body, "scene", state.currentScene);
             double sw       = extractJsonNum(body, "swath_mm", state.currentSwathMm);
             state.smartPatternEnabled = extractJsonBool(body, "smart_pattern", state.smartPatternEnabled);
+            state.toggles.smartPattern = state.smartPatternEnabled;
             int dom         = int(extractJsonNum(body, "domain", double(int(state.requestedDomain))));
             state.requestedDomain = static_cast<PerceptionDomain>(std::clamp(dom, 0, 4));
             state.simEnvMode = extractJsonStr(body, "sim_env", state.simEnvMode);
@@ -1080,6 +1153,37 @@ int main(int argc, char** argv) {
                 std::string js = state.buildStatusJsonUnlocked();
                 sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
             }
+        } else if (path == "/api/toggles" && method == "POST") {
+            std::string preset = extractJsonStr(body, "preset", "");
+            if (preset == "all_on")           state.toggles = SubsystemToggles::allOn();
+            else if (preset == "minimal")     state.toggles = SubsystemToggles::bareMinimal();
+            else if (preset == "vision_only") state.toggles = SubsystemToggles::visionOnly();
+            else if (preset == "motion_only") state.toggles = SubsystemToggles::motionOnly();
+            else {
+                state.toggles.domainInfill      = extractJsonBool(body, "domain_infill",   state.toggles.domainInfill);
+                state.toggles.bufferDilation    = extractJsonBool(body, "buffer_dilation", state.toggles.bufferDilation);
+                state.toggles.smartPattern      = extractJsonBool(body, "smart_pattern",   state.toggles.smartPattern);
+                state.toggles.viterbiContinuity = extractJsonBool(body, "viterbi_ik",      state.toggles.viterbiContinuity);
+                state.toggles.leadInOutRapids   = extractJsonBool(body, "lead_in_out",     state.toggles.leadInOutRapids);
+                state.toggles.thermalSkipPass   = extractJsonBool(body, "skip_pass",       state.toggles.thermalSkipPass);
+                state.toggles.feedModulation    = extractJsonBool(body, "feed_mod",        state.toggles.feedModulation);
+                state.toggles.autoTouchup       = extractJsonBool(body, "auto_touchup",    state.toggles.autoTouchup);
+                state.toggles.collisionGate     = extractJsonBool(body, "collision_gate",  state.toggles.collisionGate);
+            }
+            state.smartPatternEnabled = state.toggles.smartPattern;
+            BB_LOG_INFO("BENCH", "Updated SubsystemToggles" + (preset.empty() ? "" : (" preset=" + preset)) +
+                " [infill=" + std::to_string(state.toggles.domainInfill) +
+                " buf=" + std::to_string(state.toggles.bufferDilation) +
+                " smart=" + std::to_string(state.toggles.smartPattern) +
+                " viterbi=" + std::to_string(state.toggles.viterbiContinuity) +
+                " lead=" + std::to_string(state.toggles.leadInOutRapids) +
+                " skip=" + std::to_string(state.toggles.thermalSkipPass) +
+                " feed=" + std::to_string(state.toggles.feedModulation) +
+                " touchup=" + std::to_string(state.toggles.autoTouchup) +
+                " colGate=" + std::to_string(state.toggles.collisionGate) + "]");
+            state.replanCurrentScanUnlocked(false);
+            std::string js = state.buildStatusJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
         } else if (path == "/api/reset_part" && method == "POST") {
             state.loadSceneUnlocked(state.currentScene, state.currentSwathMm);
             std::string js = state.buildStatusJsonUnlocked();
@@ -1089,11 +1193,11 @@ int main(int argc, char** argv) {
             if (target.find("dry_run=1") != std::string::npos && !exportSched.dryRunRedGuide) {
                 exportSched = TrajectoryPhysicsEngine::compileSchedule(
                     state.plan, getRecipeById(state.activeRecipeId), true, state.T_fl, state.T_fs,
-                    state.plan.obstacleCloudSample, state.cfg.tableZM, state.cfg.laser.focalStandoffM, state.cfg.activeRobot());
+                    state.plan.obstacleCloudSample, state.cfg.tableZM, state.cfg.laser.focalStandoffM, state.cfg.activeRobot(), state.toggles);
             } else if (target.find("dry_run=0") != std::string::npos && exportSched.dryRunRedGuide) {
                 exportSched = TrajectoryPhysicsEngine::compileSchedule(
                     state.plan, getRecipeById(state.activeRecipeId), false, state.T_fl, state.T_fs,
-                    state.plan.obstacleCloudSample, state.cfg.tableZM, state.cfg.laser.focalStandoffM, state.cfg.activeRobot());
+                    state.plan.obstacleCloudSample, state.cfg.tableZM, state.cfg.laser.focalStandoffM, state.cfg.activeRobot(), state.toggles);
             }
             std::string script = TrajectoryPhysicsEngine::exportUrScript(
                 exportSched, state.cfg.activeRobot(), state.currentScene, state.activeWaveformSlot, state.activeScanWidthMm);
@@ -1180,8 +1284,10 @@ int main(int argc, char** argv) {
             sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
         } else if (path == "/api/approve" && method == "POST") {
             std::string err;
-            if (!state.plan.allWaypointsApproved || !state.bwt.isShutterSafeForLaser()) {
-                std::string why = !state.bwt.isShutterSafeForLaser() ? "MIRACO_SHIELD_OPEN" : state.plan.firstFaultReason;
+            if (!state.toggles.collisionGate || !state.plan.allWaypointsApproved || !state.bwt.isShutterSafeForLaser()) {
+                std::string why = !state.toggles.collisionGate
+                    ? "SIM_BENCH_BYPASS_ACTIVE"
+                    : (!state.bwt.isShutterSafeForLaser() ? "MIRACO_SHIELD_OPEN" : state.plan.firstFaultReason);
                 BB_LOG_WARN("SAFETY", "Operator APPROVE rejected -> gate is BLOCKED (" + why + ")");
                 std::string msg = "{\"error\":\"BLOCKED: " + why + "\"}";
                 sendHttp(client, 409, "Conflict", "application/json", msg.c_str(), msg.size());

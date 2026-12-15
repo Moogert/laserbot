@@ -38,7 +38,9 @@
    * **Thermal Skip-Pass Ordering & Material Recipes:** Built-in presets for `structural_steel` (`>3 mm`), `auto_sheet_08mm` (stride-3 interleaved pass knitting `0 → 3 → 6 → 1...` + `35%` power cap to prevent thin sheet-metal warping), and `cast_degrease`, plus 1-click `.SCRIPT` (`URScript`) export and **`650 nm` Red-Guide Dry Run** mode (`DO[2]=True`, `DO[0]=False`).
 7. **Closed-Loop `Scan → Plan → Zap → Verify` QA & Micro-Touchup:**
    * Re-evaluates residual `Rust` / `Grease` / `Grime` after each pass, computes `Clean %`, writes JSON QA audit records (`logs/qa_cycle_latest.json`), and automatically plans compact micro-touchup passes on surviving stubborn islands up to `max_passes`.
-8. **Fail-Closed MIRACO Blast-Shutter Interlock & Local Debug Logging:**
+8. **Modular `MODULES` Switchboard for Component & Combo Bench Testing (`SubsystemToggles`):**
+   * Switch **any** individual algorithm or layer `ON`/`OFF` live (`Sun/Dark Infill`, `Surface Buffer`, `Smart Guess Galvo`, `Viterbi DP IK`, `Lead-In/Out + Air-Rapid`, `Skip-Pass Knit`, `1D Speed Mod`, `Verify Touchup`, and `Sim-Only Collision Gate Bypass`)—or use 1-click combo presets (**`All Prod (9/9)`**, **`Bare Minimal`**, **`Vision Only`**, **`Motion Only`**).
+9. **Fail-Closed MIRACO Blast-Shutter Interlock & Local Debug Logging:**
    * Hardware/software mutual exclusion between `DO_SCAN_SHUTTER`, `DI_SHUTTER_CLOSED` (`CN6.3/4`), and `CN8.3` (`Processing`), plus millisecond-timestamped diagnostics in `robotics-rt/logs/bigboi_debug.log` (`Log: Debug` drawer).
 
 ---
@@ -69,7 +71,7 @@ flowchart LR
 
 ### Option A — Windows (MSVC 2019 / 2022 + PowerShell)
 
-Build all four C++20 executables, generate the 6 synthetic benchmark parts + 8-pose calibration suite, run all `32` automated verification assertions, and launch the 3D Production HMI in a single command:
+Build all four C++20 executables, generate the 7 synthetic benchmark parts + 8-pose calibration suite, run all `42` automated verification assertions, and launch the 3D Production HMI in a single command:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\robotics-rt\scripts\build_and_run_windows.ps1 -StartServer
@@ -120,6 +122,8 @@ laserbot/
 │   │   ├── ur12_kinematics_collision.hpp      # Closed-form UR IK + 6-DOF Jacobian DLS IK + capsule/beam collision gate
 │   │   ├── segmentation_and_planner.hpp       # Rust/Grease/Grime detector, buffer/boundary, Smart Guess & raster planner
 │   │   ├── trajectory_physics_and_exporter.hpp# Viterbi IK continuity, Lead-In/Out, Skip-Pass recipes, URScript & Verify-Touchup
+│   │   ├── large_object_stitcher_and_zones.hpp# Multi-pose car surfel fusion, coverage planner & mobile tank Stop-and-Clean zones
+│   │   ├── closed_loop_sensor_modulator.hpp   # 1 kHz pyrometer thermal cutoff/foldback + plasma-plume speed optimizer
 │   │   └── bwt_safety_fsm.hpp                 # Fail-closed laser + MIRACO shutter safety FSM & preemptive stop queue
 │   ├── src/remote/
 │   │   └── operator_server.cpp                # Loopback-authenticated HTTP/JSON/binary point-cloud HMI backend
@@ -131,7 +135,7 @@ laserbot/
 │   ├── tools/
 │   │   └── gen_test_clouds.cpp                # Deterministic 3D synthetic benchmark & 8-pose calibration generator
 │   ├── tests/
-│   │   └── synthetic_pipeline_tests.cpp       # 32-assertion modular C++20 verification suite
+│   │   └── synthetic_pipeline_tests.cpp       # 42-assertion modular & A/B combo C++20 verification suite
 │   └── scripts/
 │       ├── build_and_run_windows.ps1          # One-command Windows build, test & HMI launcher
 │       └── sync_and_build_vm.ps1              # Automated rsync/SCP + remote build script for Ubuntu 24.04 ROS 2 VM
@@ -158,7 +162,7 @@ laserbot/
 
 ---
 
-## Automated Verification Suite (`32 / 32` Assertions)
+## Automated Verification Suite (`42 / 42` Assertions)
 
 `synthetic_pipeline_tests` validates every subsystem before hardware motion is enabled:
 
@@ -170,7 +174,10 @@ laserbot/
 * **Module G — Daylight & Low-Light Vision Modes:** Verifies `MIXED_SPARSE_Z_RGB` tangent completion under solar IR washout (while preserving `50 mm` hole safety) and `LOW_LIGHT_ACTIVE_IR` (`< 8 lux`) segmentation via `850 nm` oxide absorption.
 * **Module H — Multi-Contaminant, Threshold, Buffer & Boundary:** Verifies simultaneous `Rust` + `Grease` + `Grime` classification, `Grease`-only `Spiral-Star` switching with `+14 mm` bore-safe buffer dilation, `55% -> 20%` oil-halo threshold sensitivity, and 3D custom boundary cropping.
 * **Module I — Production Trajectory Physics & `URScript` Exporter:** Verifies `auto_sheet_08mm` stride-3 thermal skip-pass ordering & `35%` power cap, strict `CN6.2 = OFF` lockout during `AIR_RAPID` / `LEAD_IN` / `LEAD_OUT`, Viterbi DP joint-space continuity (`< 35°` max in-pass step across `45°` bevels), and `Red-Guide Dry Run` `.script` verification (`zero` `DO[0]=True` commands).
-* **Module J — Closed-Loop `Verify → Touchup` QA Cycle:** Verifies multi-pass ablation, post-pass residual island detection (`~91%` after Pass 1), compact micro-touchup trajectory planning, and `≥ 99.5%` `VERIFIED_CLEAN` completion on Pass 2.
+* **Module J — Closed-Loop `Verify → Touchup` QA Cycle:** Verifies multi-pass ablation, post-pass residual island detection (`~93%` after Pass 1), compact micro-touchup trajectory planning, and `≥ 99.5%` `VERIFIED_CLEAN` completion on Pass 2.
+* **Module K — Large-Object Multi-Pose Car Stitching & Mobile Tank Zones:** Verifies frustum coverage planning, 3-view robot-FK metric voxel fusion across a `1.48 m` automotive door (`0.14 mm` plane overlap RMS, zero SLAM drift), and 3-stop mobile tank zone partitioning with `25 mm` seam feathering.
+* **Module L — `1 kHz` Closed-Loop Thermal & Plume Control Law:** Verifies strict 3-priority control (`135°C` thin-sheet thermal cutoff -> heavy-plume feedrate dwell -> bare-metal `+35%` speed boost).
+* **Module M — Modular Feature Switches & A/B Combo Isolation:** Verifies `Bare Minimal`, `Vision Only`, and `Motion Only` combo presets, individual `Sun/Dark Infill` `ON` vs. `OFF` isolation, and `Sim-Only Collision Bypass` visualization with hard live-laser lockout.
 
 ---
 

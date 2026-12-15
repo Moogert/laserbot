@@ -11,11 +11,14 @@ A dedicated **Ubuntu 24.04 LTS (Noble) + ROS 2 Jazzy Jalisco** VMware Workstatio
   * Installs `/etc/udev/rules.d/99-revopoint-miraco.rules` (`2207:0005` & `2207:0006` non-root USB/V4L2 permissions).
   * Installs `/usr/local/bin/install-bigboi-ros2-jazzy.sh` with `ros-jazzy-desktop`, `ros-jazzy-ur`, `ros-jazzy-ur-description`, `ros-jazzy-moveit`, `ros-jazzy-pcl-conversions`, `ros-jazzy-foxglove-bridge`, `libeigen3-dev`, `libpcl-dev`, `libopencv-dev`, `libomp-dev`, and `v4l-utils`.
 
-### Enabling Intel `VT-x` on the HP Z820 Host (One-Time BIOS Step)
-1. Power on or reboot the HP Z820 and press **`F10`** at the HP splash screen to enter BIOS Setup.
+### Enabling Intel `VT-x` on the HP Z820 Host (`J63` BIOS "Double-`F10`" Rule)
+> [!IMPORTANT]
+> On HP Z420/Z620/Z820 (`J63` BIOS), pressing `Esc` after toggling a setting inside `System Security` **reverts** the change even if you later click `Save Changes and Exit` (leaving CPU `MSR 0x3a = 0x1` instead of `0x5`).
+1. Power on the HP Z820 and press **`F10`** at the HP splash screen to enter BIOS Setup.
 2. Navigate to **`Security` → `System Security`**.
-3. Enable **`Virtualization Technology (VTx)`** (and `VTd` if desired).
-4. Press **`F10`** to accept, then **`File` → `Save Changes and Exit`** (HP Z820 chipsets require a cold power latch on `VT-x` toggle, which the BIOS performs automatically).
+3. Set **`Virtualization Technology (VTx)` = `Enable`** (and ensure **`Intel TXT / Trusted Execution` = `Disable`**).
+4. **Press `F10` right inside the `System Security` screen** (`F10 = Accept` at bottom bar — **do not press `Esc`**).
+5. Navigate to **`File` → `Save Changes and Exit`** and press **`F10`** again. Allow the Z820 to complete its cold power-off relay click (or shut down completely for 5 seconds and press Power) so `MSR 0x3a = 0x5` latches across both Xeon sockets.
 
 ---
 

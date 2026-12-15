@@ -3,6 +3,8 @@
 #include "../include/ur12_kinematics_collision.hpp"
 #include "../include/segmentation_and_planner.hpp"
 #include "../include/trajectory_physics_and_exporter.hpp"
+#include "../include/large_object_stitcher_and_zones.hpp"
+#include "../include/closed_loop_sensor_modulator.hpp"
 #include "../include/bwt_safety_fsm.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -491,6 +493,182 @@ int main(int argc, char** argv) {
               "Closed-Loop Verify -> Micro-Touchup -> 99.5%+ Clean",
               "P1=" + std::to_string(int(cleanAfterP1)) + "% (touchup_wpts=" + std::to_string(p1.approvedWaypoints) +
               " vs init=" + std::to_string(p0.approvedWaypoints) + ") -> P2=" + std::to_string(int(cleanAfterP2)) + "% PASS");
+    }
+
+    // -------------------------------------------------------------------------
+    // MODULE K: Large-Object 3-View Voxel Stitching & Mobile Tank Zone Partitioner
+    // -------------------------------------------------------------------------
+    std::printf("\n--- [Module K] Large-Object 3-View Car Door Stitching & Mobile Tank Zones ---\n");
+    {
+        std::string cDir = testDataDir + "/07_car_door_3view";
+        std::vector<MultiViewCapture> views(3);
+        Mat4 T_fs = Mat4::identity(), T_fl = Mat4::identity();
+        for (int v = 0; v < 3; ++v) {
+            char pb[64], jb[64];
+            std::snprintf(pb, sizeof(pb), "/view_%02d.ply", v);
+            std::snprintf(jb, sizeof(jb), "/view_%02d_pose.json", v);
+            std::string meta = readFileStr(cDir + jb);
+            views[size_t(v)].T_world_base  = parseJsonMat4(meta, "T_world_base");
+            views[size_t(v)].T_base_flange = parseJsonMat4(meta, "T_base_flange");
+            if (v == 0) {
+                T_fs = parseJsonMat4(meta, "T_flange_scanner");
+                T_fl = parseJsonMat4(meta, "T_flange_laser");
+            }
+            loadBinaryPly(cDir + pb, views[size_t(v)].cloudInScanner);
+        }
+
+        // 1. View-Frustum Coverage Planner for 1.50m Vehicle Panel
+        auto plannedViews = LargeObjectStitcherAndZonePlanner::planCoverageSensorOrigins(
+            0.50, 0.76, -0.74, 0.74, -0.44, 0.52, 0.30);
+        check(plannedViews.size() >= 4 && plannedViews.front().y < -0.40 && plannedViews.back().y > 0.40,
+              "Large-Object Frustum Coverage Planner (1.5m Door)",
+              "viewpoints=" + std::to_string(plannedViews.size()) + " @ 30% overlap");
+
+        // 2. 3-View Robot-FK + Mobile-Pose Metric Voxel Fusion (< 0.35mm RMS plane alignment across 1.5m span!)
+        RecipeProfile sheetRec = getRecipeById("auto_sheet_08mm");
+        LargeObjectWorkflowReport carRep = LargeObjectStitcherAndZonePlanner::stitchAndPlanMobileZones(
+            views, T_fs, T_fl, -0.55, 0.800, RobotProfile{}, sheetRec, 0.60, 0.025);
+        check(carRep.spanWorldYm > 1.40 && carRep.registrationRmsMm < 0.35 && carRep.fusedVoxelPoints > 10000,
+              "3-View Car Door Metric Voxel Fusion (Zero SLAM Drift)",
+              "spanY=" + std::to_string(carRep.spanWorldYm) + "m, overlap_rms=" +
+              std::to_string(carRep.registrationRmsMm) + "mm, fused=" + std::to_string(carRep.fusedVoxelPoints) + " surfels");
+
+        // 3. Mobile Tracked-Tank Stop-and-Clean Partitioning + Seam Feathering + Handle Cutout Void Safety
+        bool doorHandleSafe = true;
+        size_t totalFeather = 0;
+        for (const auto& zn : carRep.zones) {
+            totalFeather += zn.overlapFeatherPts;
+            for (const auto& wp : zn.localPlan.trajectory) {
+                double wx = wp.surfacePt.x + zn.tankBaseWorldPos.x;
+                double wy = wp.surfacePt.y + zn.tankBaseWorldPos.y;
+                if (wx >= 0.685 && wx <= 0.725 && wy >= 0.185 && wy <= 0.335) doorHandleSafe = false;
+            }
+        }
+        check(carRep.requiredTankStops == 3 && carRep.allZonesApproved && totalFeather > 100 && doorHandleSafe,
+              "Mobile Tank 3-Zone Partitioning + Seam Feathering",
+              "tank_stops=" + std::to_string(carRep.requiredTankStops) +
+              ", all_zones_viterbi_ok=1, seam_feather_pts=" + std::to_string(totalFeather));
+    }
+
+    // -------------------------------------------------------------------------
+    // MODULE L: 1 kHz Closed-Loop Thermal Pyrometer & Plume Speed Optimizer
+    // -------------------------------------------------------------------------
+    std::printf("\n--- [Module L] 1 kHz Closed-Loop Thermal & Plume Control Law ---\n");
+    {
+        RecipeProfile sheetRec = getRecipeById("auto_sheet_08mm"); // 135C ceiling, 35% max power
+
+        // Priority 1: Over-temperature spot (142C >= 135C thin-sheet limit) -> Instant CN6.2 cutoff!
+        InPassSensorTelemetry hotSens{142.0, 0.80, false, true};
+        auto cHot = ClosedLoopSensorModulator::compute1kHzStep(sheetRec, 35.0, true, false, hotSens);
+        check(!cHot.doLaserGateOn && cHot.analogPowerVolts0_10 == 0.0 && std::string(cHot.activeRegime) == "THERMAL_CUTOFF",
+              "Priority 1 (Don't Burn): 135C Thin-Sheet Cutoff",
+              "temp=142C -> CN6.2=OFF, DA+=0.0V, regime=THERMAL_CUTOFF");
+
+        // Priority 2: Cool substrate (68C) + Heavy oxide/grease plume (0.92) -> Slow down for 1-pass cleanliness!
+        InPassSensorTelemetry dirtySens{68.0, 0.92, false, true};
+        auto cDirty = ClosedLoopSensorModulator::compute1kHzStep(sheetRec, 35.0, true, false, dirtySens);
+        check(cDirty.doLaserGateOn && cDirty.urSpeedSlider < 0.75 && std::string(cDirty.activeRegime) == "HEAVY_PLUME_DWELL",
+              "Priority 2 (Clean): Heavy Plume Slows Feedrate",
+              "plume=0.92 -> speed_slider=" + std::to_string(cDirty.urSpeedSlider) + "x, pwr=" + std::to_string(int(cDirty.effectivePowerPct)) + "%");
+
+        // Priority 3: Plume extinguished (0.04 = bare metal) + Cool substrate (55C) -> Boost speed up to 1.45x!
+        InPassSensorTelemetry cleanSens{55.0, 0.04, false, true};
+        auto cFast = ClosedLoopSensorModulator::compute1kHzStep(sheetRec, 35.0, true, false, cleanSens);
+        check(cFast.doLaserGateOn && cFast.urSpeedSlider > 1.30 && std::string(cFast.activeRegime) == "CLEAN_SPEED_BOOST",
+              "Priority 3 (Speed): Bare-Metal Plume Boosts Speed",
+              "plume=0.04, temp=55C -> speed_slider=" + std::to_string(cFast.urSpeedSlider) + "x (+35% faster)");
+    }
+
+    // -------------------------------------------------------------------------
+    // MODULE M: Modular Subsystem Switches & Combo Preset Ablation Suite
+    // -------------------------------------------------------------------------
+    std::printf("\n--- [Module M] Modular Feature Switches & Combo Isolation ---\n");
+    {
+        std::string dir = testDataDir + "/02_stepped_bracket";
+        std::string meta = readFileStr(dir + "/02_stepped_bracket_capture_pose.json");
+        Mat4 T_bf = parseJsonMat4(meta, "T_base_flange");
+        Mat4 T_fs = parseJsonMat4(meta, "T_flange_scanner");
+        Mat4 T_fl = parseJsonMat4(meta, "T_flange_laser");
+        std::vector<PlyVertexRGBA> bScan;
+        loadBinaryPly(dir + "/02_stepped_bracket_scanner.ply", bScan);
+        RecipeProfile sheetRec = getRecipeById("auto_sheet_08mm");
+
+        // 1. Bare Minimal Preset -> disables buffer, smart pattern, lead-in/out, rapids, skip-pass, and speed mod!
+        SubsystemToggles minTog = SubsystemToggles::bareMinimal();
+        PlanningReport rMin = SurfaceSegmentationAndPlanner::runPipeline(
+            bScan, T_bf, T_fs, T_fl, -0.55, 0.030, 0.015, 0.800, RobotProfile{}, true,
+            PerceptionDomain::AutoAdaptive, ContaminantFilterConfig{}, nullptr, minTog);
+        ProductionSchedule sMin = TrajectoryPhysicsEngine::compileSchedule(
+            rMin, sheetRec, false, T_fl, T_fs, rMin.obstacleCloudSample, -0.55, 0.800, RobotProfile{}, minTog);
+        bool allCruiseConstSpeed = !sMin.waypoints.empty();
+        for (const auto& w : sMin.waypoints) {
+            if (w.phase != WaypointPhase::LaserCruise || std::fabs(w.feedMmS - sheetRec.cruiseSpeedMmS) > 1e-4) {
+                allCruiseConstSpeed = false;
+            }
+        }
+        bool seqOrder = (sMin.orderedPassIds.size() >= 3 && sMin.orderedPassIds[1] == sMin.orderedPassIds[0] + 1);
+        check(rMin.bufferCellsAdded == 0 && sMin.waypoints.size() == rMin.approvedWaypoints && allCruiseConstSpeed && seqOrder,
+              "Combo Preset: Bare Minimal Isolates Raw Raster",
+              "buf=0, leads=0, rapids=0, seq_order=1, const_speed=" + std::to_string(int(sheetRec.cruiseSpeedMmS)) + "mm/s");
+
+        // 2. Vision-Only vs Motion-Only Orthogonal Combo Presets
+        SubsystemToggles visTog = SubsystemToggles::visionOnly();
+        PlanningReport rVis = SurfaceSegmentationAndPlanner::runPipeline(
+            bScan, T_bf, T_fs, T_fl, -0.55, 0.030, 0.015, 0.800, RobotProfile{}, true,
+            PerceptionDomain::AutoAdaptive, ContaminantFilterConfig{}, nullptr, visTog);
+        ProductionSchedule sVis = TrajectoryPhysicsEngine::compileSchedule(
+            rVis, sheetRec, false, T_fl, T_fs, rVis.obstacleCloudSample, -0.55, 0.800, RobotProfile{}, visTog);
+
+        SubsystemToggles motTog = SubsystemToggles::motionOnly();
+        PlanningReport rMot = SurfaceSegmentationAndPlanner::runPipeline(
+            bScan, T_bf, T_fs, T_fl, -0.55, 0.030, 0.015, 0.800, RobotProfile{}, true,
+            PerceptionDomain::AutoAdaptive, ContaminantFilterConfig{}, nullptr, motTog);
+        ProductionSchedule sMot = TrajectoryPhysicsEngine::compileSchedule(
+            rMot, sheetRec, false, T_fl, T_fs, rMot.obstacleCloudSample, -0.55, 0.800, RobotProfile{}, motTog);
+
+        check(rVis.bufferCellsAdded > 0 && sVis.waypoints.size() == rVis.approvedWaypoints &&
+              rMot.bufferCellsAdded == 0 && sMot.waypoints.size() > rMot.approvedWaypoints &&
+              (sMot.orderedPassIds[1] - sMot.orderedPassIds[0] == 3),
+              "Combo Presets: Vision-Only vs Motion-Only",
+              "vis(buf=" + std::to_string(rVis.bufferCellsAdded) + ",sched=" + std::to_string(sVis.waypoints.size()) +
+              ") | mot(buf=0,sched=" + std::to_string(sMot.waypoints.size()) + ",skip=3)");
+
+        // 3. Individual Toggle: Daylight Infill ON vs OFF under Solar Washout
+        std::vector<PlyVertexRGBA> sunScan;
+        for (auto v : bScan) {
+            if (std::sin(double(v.x) * 380.0) * std::cos(double(v.y) * 380.0) > 0.35) continue;
+            v.a = 250;
+            sunScan.push_back(v);
+        }
+        SubsystemToggles noInfill = SubsystemToggles::allOn();
+        noInfill.domainInfill = false;
+        PlanningReport rSunOn  = SurfaceSegmentationAndPlanner::runPipeline(
+            sunScan, T_bf, T_fs, T_fl, -0.55, 0.025, 0.015, 0.800, RobotProfile{}, true,
+            PerceptionDomain::AutoAdaptive, ContaminantFilterConfig{}, nullptr, SubsystemToggles::allOn());
+        PlanningReport rSunOff = SurfaceSegmentationAndPlanner::runPipeline(
+            sunScan, T_bf, T_fs, T_fl, -0.55, 0.025, 0.015, 0.800, RobotProfile{}, true,
+            PerceptionDomain::AutoAdaptive, ContaminantFilterConfig{}, nullptr, noInfill);
+        check(rSunOn.lighting.infilledCells > 0 && rSunOff.lighting.infilledCells == 0,
+              "Individual Switch: Sun/Dark Infill ON vs OFF",
+              "infill_ON=" + std::to_string(rSunOn.lighting.infilledCells) + " cells vs infill_OFF=0 cells");
+
+        // 4. Sim-Bench Collision Bypass Switch (Visualizes Occluded/Colliding Poses While Flagging Live-Laser Lock!)
+        std::string trapDir = testDataDir + "/04b_collision_trap";
+        std::string trapMeta = readFileStr(trapDir + "/04b_collision_trap_capture_pose.json");
+        std::vector<PlyVertexRGBA> trapScan;
+        loadBinaryPly(trapDir + "/04b_collision_trap_scanner.ply", trapScan);
+        SubsystemToggles simByp = SubsystemToggles::allOn();
+        simByp.collisionGate = false;
+        CellConfig cfg42 = CellConfig::defaults();
+        PlanningReport rTrapByp = SurfaceSegmentationAndPlanner::runPipeline(
+            trapScan, parseJsonMat4(trapMeta, "T_base_flange"),
+            parseJsonMat4(trapMeta, "T_flange_scanner"),
+            parseJsonMat4(trapMeta, "T_flange_laser"),
+            -0.55, 0.040, 0.015, 0.800, cfg42.robots["ur20"], true,
+            PerceptionDomain::AutoAdaptive, ContaminantFilterConfig{}, nullptr, simByp);
+        check(rTrapByp.simBenchBypassActive && rTrapByp.simBypassedFaults > 0 && rTrapByp.firstFaultReason != "NONE",
+              "Bench Switch: Collision Gate Bypass (Sim-Only Lock)",
+              "bypassed_viz_poses=" + std::to_string(rTrapByp.simBypassedFaults) + ", fault_recorded=" + rTrapByp.firstFaultReason);
     }
 
     std::printf("\n================================================================================\n");

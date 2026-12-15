@@ -6,6 +6,7 @@
 
 #include "math3d.hpp"
 #include "segmentation_and_planner.hpp"
+#include "trajectory_physics_and_exporter.hpp"
 #include <fstream>
 #include <cstring>
 
@@ -43,12 +44,15 @@ public:
         T_fl_ = parseJsonMat4(meta, "T_flange_laser");
 
         loadBinaryPly(plyPath, scan_);
-        report_ = SurfaceSegmentationAndPlanner::runPipeline(scan_, T_bf_, T_fs_, T_fl_, -0.55);
+        report_ = SurfaceSegmentationAndPlanner::runPipeline(scan_, T_bf_, T_fs_, T_fl_, -0.55, 0.035, 0.015, 0.800, RobotProfile{}, true);
+        schedule_ = TrajectoryPhysicsEngine::compileSchedule(
+            report_, getRecipeById("structural_steel"), false, T_fl_, T_fs_,
+            report_.obstacleCloudSample, -0.55, 0.800, RobotProfile{});
 
         RCLCPP_INFO(this->get_logger(),
-            "Loaded scene '%s': %zu pts, %zu target rust pts, %d passes, %zu approved wpts (allApproved=%d, fault=%s)",
-            scenePrefix.c_str(), scan_.size(), report_.targetRustPoints, report_.passCount,
-            report_.approvedWaypoints, report_.allWaypointsApproved ? 1 : 0, report_.firstFaultReason.c_str());
+            "Loaded scene '%s': %zu pts, %zu target pts, %zu scheduled motion steps, maxJump=%.2f deg (allApproved=%d)",
+            scenePrefix.c_str(), scan_.size(), report_.targetRustPoints, schedule_.waypoints.size(),
+            schedule_.maxInPassJointJumpDeg, report_.allWaypointsApproved ? 1 : 0);
 
         cloudPub_  = this->create_publisher<sensor_msgs::msg::PointCloud2>("/bigboi/point_cloud", 10);
         markerPub_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/bigboi/toolpath_markers", 10);
@@ -110,16 +114,16 @@ private:
         pathLine.color.g = report_.allWaypointsApproved ? 1.0f : 0.2f;
         pathLine.color.r = report_.allWaypointsApproved ? 0.1f : 1.0f;
 
-        for (const auto& wp : report_.trajectory) {
+        for (const auto& wp : schedule_.waypoints) {
             geometry_msgs::msg::Point pt;
-            pt.x = wp.surfacePt.x; pt.y = wp.surfacePt.y; pt.z = wp.surfacePt.z;
+            pt.x = wp.targetPt.x; pt.y = wp.targetPt.y; pt.z = wp.targetPt.z;
             pathLine.points.push_back(pt);
         }
         ma.markers.push_back(pathLine);
         markerPub_->publish(ma);
 
-        if (!report_.trajectory.empty()) {
-            const auto& wp = report_.trajectory[wpIdx_ % report_.trajectory.size()];
+        if (!schedule_.waypoints.empty()) {
+            const auto& wp = schedule_.waypoints[wpIdx_ % schedule_.waypoints.size()];
             wpIdx_++;
             sensor_msgs::msg::JointState js;
             js.header.stamp = now;
@@ -133,6 +137,7 @@ private:
     Mat4 T_bf_, T_fs_, T_fl_;
     std::vector<PlyVertexRGBA> scan_;
     PlanningReport report_;
+    ProductionSchedule schedule_;
     sensor_msgs::msg::PointCloud2 cloudMsg_;
     size_t wpIdx_ = 0;
 

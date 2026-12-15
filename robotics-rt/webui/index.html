@@ -32,7 +32,7 @@
   .pane { background: var(--panel); border-right: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 7px; overflow-y: auto; }
   .pane.right { border-right: none; border-left: 1px solid var(--border); }
 
-  .tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; background: var(--bg); padding: 3px; border-radius: 6px; border: 1px solid var(--border); }
+  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; background: var(--bg); padding: 3px; border-radius: 6px; border: 1px solid var(--border); }
   .tab { padding: 5px 0; text-align: center; font-size: 11px; font-weight: 700; cursor: pointer; border-radius: 4px; color: var(--muted); border: none; background: transparent; }
   .tab.active { background: #212834; color: var(--text); }
   .tab-body { display: none; flex-direction: column; gap: 7px; }
@@ -59,6 +59,16 @@
   .chip.rust.on   { border-color: #ff5c39; color: #ff8b70; background: rgba(255,66,31,0.16); }
   .chip.grease.on { border-color: #f0b429; color: #ffd369; background: rgba(240,180,41,0.16); }
   .chip.grime.on  { border-color: #3fb950; color: #7ee787; background: rgba(63,185,80,0.16); }
+  .mod-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  .mod-btn {
+    padding: 5.5px 6px; font-size: 10.5px; font-weight: 700; border-radius: 4px; cursor: pointer;
+    border: 1px solid var(--border); background: #10151d; color: var(--muted); text-align: left;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .mod-btn.on { border-color: var(--ok-hi); color: var(--text); background: rgba(46,160,67,0.14); }
+  .mod-btn.warn-off { border-color: var(--danger-hi); color: #ffa198; background: rgba(218,54,51,0.18); }
+  .mod-dot { font-size: 9.5px; font-weight: 800; color: var(--muted); }
+  .mod-btn.on .mod-dot { color: var(--ok-hi); }
 
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
   .row4 { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 4px; }
@@ -136,6 +146,7 @@
     <span class="pill" id="badge-robot">UR12E</span>
     <span class="pill" id="badge-head">FWH20 (0.80m)</span>
     <span class="pill safe" id="badge-vision">ACTIVE_IR_RGBD</span>
+    <span class="pill safe" id="badge-mods" style="cursor:pointer;" onclick="document.getElementById('tab-btn-mods').click()" title="Active Subsystem Toggles">MODS: 9/9</span>
   </div>
   <div class="pills">
     <span id="pill-fsm" class="pill">READY</span>
@@ -150,6 +161,7 @@
   <div class="pane">
     <div class="tabs">
       <button class="tab active" onclick="switchTab('run', this)">RUN</button>
+      <button class="tab" id="tab-btn-mods" onclick="switchTab('mods', this)">MODULES</button>
       <button class="tab" onclick="switchTab('calib', this)">CALIB</button>
       <button class="tab" onclick="switchTab('cfg', this)">CONFIG</button>
     </div>
@@ -163,6 +175,9 @@
         </div>
         <select id="scene-select" onchange="onTargetChanged()">
           <option value="06_grease_grime_housing">06_housing (Rust+Grease+Grime)</option>
+          <option value="07_car_door_z1">07_car_door (1.5m Stitched · Stop 2)</option>
+          <option value="07_car_door_z0">07_car_door (1.5m Stitched · Stop 1)</option>
+          <option value="07_car_door_z2">07_car_door (1.5m Stitched · Stop 3)</option>
           <option value="02_stepped_bracket">02_bracket (Bevel + Holes)</option>
           <option value="03_curved_panel">03_curved_panel (Dome)</option>
           <option value="01_flat_coupon">01_flat_coupon (Plate)</option>
@@ -277,6 +292,48 @@
           <div style="display:flex;align-items:flex-end;">
             <button class="btn" style="width:100%;" onclick="applyLaserParams()">Apply Manual</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 1B: MODULES (Component & Combo Bench Switchboard) -->
+    <div id="tab-mods" class="tab-body">
+      <div class="sec">
+        <div class="sec-hdr">
+          <span class="sec-title">1-CLICK COMBO PRESETS</span>
+        </div>
+        <div class="row2">
+          <button class="btn ok" style="padding:5.5px;font-size:10.5px;" onclick="applyModPreset('all_on')">All Prod (9/9)</button>
+          <button class="btn" style="padding:5.5px;font-size:10.5px;" onclick="applyModPreset('minimal')">Bare Minimal</button>
+          <button class="btn" style="padding:5.5px;font-size:10.5px;" onclick="applyModPreset('vision_only')">Vision Only</button>
+          <button class="btn" style="padding:5.5px;font-size:10.5px;" onclick="applyModPreset('motion_only')">Motion Only</button>
+        </div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-hdr"><span class="sec-title">VISION &amp; SEGMENTATION</span></div>
+        <div class="mod-grid">
+          <button id="tg-domain_infill" class="mod-btn on" onclick="flipToggle('domain_infill')"><span>Sun/Dark Infill</span><span class="mod-dot">ON</span></button>
+          <button id="tg-buffer_dilation" class="mod-btn on" onclick="flipToggle('buffer_dilation')"><span>Surface Buffer</span><span class="mod-dot">ON</span></button>
+          <button id="tg-smart_pattern" class="mod-btn on" onclick="flipToggle('smart_pattern')" style="grid-column:span 2;"><span>Smart Guess Galvo (0..8)</span><span class="mod-dot">ON</span></button>
+        </div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-hdr"><span class="sec-title">TRAJECTORY PHYSICS &amp; IK</span></div>
+        <div class="mod-grid">
+          <button id="tg-viterbi_ik" class="mod-btn on" onclick="flipToggle('viterbi_ik')"><span>Viterbi DP IK</span><span class="mod-dot">ON</span></button>
+          <button id="tg-lead_in_out" class="mod-btn on" onclick="flipToggle('lead_in_out')"><span>Lead-In/Out+Lift</span><span class="mod-dot">ON</span></button>
+          <button id="tg-skip_pass" class="mod-btn on" onclick="flipToggle('skip_pass')"><span>Skip-Pass Knit</span><span class="mod-dot">ON</span></button>
+          <button id="tg-feed_mod" class="mod-btn on" onclick="flipToggle('feed_mod')"><span>1D Speed Mod</span><span class="mod-dot">ON</span></button>
+        </div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-hdr"><span class="sec-title">QA LOOP &amp; BENCH SAFETY GATE</span></div>
+        <div class="mod-grid">
+          <button id="tg-auto_touchup" class="mod-btn on" onclick="flipToggle('auto_touchup')"><span>Verify Touchup</span><span class="mod-dot">ON</span></button>
+          <button id="tg-collision_gate" class="mod-btn on" onclick="flipToggle('collision_gate')" title="OFF = Visualize colliding/occluded paths in 3D (Live 2000W laser stays hard-locked OFF)"><span>Collision Gate</span><span class="mod-dot">ON</span></button>
         </div>
       </div>
     </div>
@@ -671,6 +728,11 @@ let activeBoundZ   = -0.46;
 let showBoundBox   = true;
 let shutterClosed  = true;
 let dryRunRedOn    = false;
+let modState = {
+  domain_infill: true, buffer_dilation: true, smart_pattern: true,
+  viterbi_ik: true, lead_in_out: true, skip_pass: true, feed_mod: true,
+  auto_touchup: true, collision_gate: true
+};
 
 function rebuildGrid(zT) {
   const p = [], c = [];
@@ -1062,7 +1124,31 @@ function updateUiStatus(st) {
     mc.style.color = st.qa.verified_clean ? 'var(--ok-hi)' : (st.qa.pass_iter > 0 ? '#ffd369' : 'var(--text)');
     const bz = document.getElementById('btn-zap');
     bz.textContent = dryRunRedOn ? 'Trace Dry-Run' : (st.qa.verified_clean ? 'Clean ✓' : (st.qa.pass_iter > 0 ? 'Touchup Zap' : 'Zap + Verify'));
-    bz.disabled = (!st.all_approved) || (!dryRunRedOn && st.qa.verified_clean);
+    const canDryTrace = dryRunRedOn && waypoints.length > 0;
+    bz.disabled = !canDryTrace && ((!st.all_approved) || st.qa.verified_clean);
+  }
+
+  if (st.toggles) {
+    const keys = ['domain_infill','buffer_dilation','smart_pattern','viterbi_ik','lead_in_out','skip_pass','feed_mod','auto_touchup','collision_gate'];
+    let onCnt = 0;
+    for (const k of keys) {
+      modState[k] = !!st.toggles[k];
+      if (modState[k]) onCnt++;
+      const el = document.getElementById('tg-' + k);
+      if (el) {
+        el.classList.toggle('on', modState[k]);
+        el.classList.toggle('warn-off', k === 'collision_gate' && !modState[k]);
+        el.querySelector('.mod-dot').textContent = modState[k] ? 'ON' : 'OFF';
+      }
+    }
+    const bm = document.getElementById('badge-mods');
+    if (!modState.collision_gate) {
+      bm.textContent = `SIM BYPASS (${st.toggles.sim_bypassed_faults || 0})`;
+      bm.className = 'pill fault';
+    } else {
+      bm.textContent = `MODS: ${onCnt}/9`;
+      bm.className = 'pill ' + (onCnt === 9 ? 'safe' : 'active');
+    }
   }
 
   const gr = document.getElementById('gate-reason');
@@ -1179,6 +1265,18 @@ async function replanKeepScan() { await loadScene(false); }
 async function toggleDryRun() {
   dryRunRedOn = !dryRunRedOn;
   await loadScene(false);
+}
+
+async function flipToggle(key) {
+  modState[key] = !modState[key];
+  if (key === 'smart_pattern') smartPatternOn = modState[key];
+  await api('/api/toggles', { method: 'POST', body: JSON.stringify(modState) });
+  await syncAll();
+}
+
+async function applyModPreset(preset) {
+  await api('/api/toggles', { method: 'POST', body: JSON.stringify({ preset }) });
+  await syncAll();
 }
 
 async function runZapVerify() {

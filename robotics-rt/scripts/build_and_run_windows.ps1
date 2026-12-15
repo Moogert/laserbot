@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  One-command Windows MSVC C++20 build, synthetic benchmark generation, 32-assertion test run,
+  One-command Windows MSVC C++20 build, synthetic benchmark generation, 42-assertion test run,
   and optional live 3D Production HMI startup for LaserBot (Big-Boi-Laser).
 
 .EXAMPLE
@@ -33,7 +33,7 @@ cmd /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /std:c++20 /arch:AVX `"$sbD
 if ($LASTEXITCODE -ne 0) { throw "MSVC compilation failed (exit=$LASTEXITCODE)" }
 
 $testData = Join-Path $rtDir 'test_data'
-if (-not (Test-Path (Join-Path $testData '06_grease_grime_housing\06_grease_grime_housing_scanner.ply'))) {
+if (-not (Test-Path (Join-Path $testData '07_car_door_3view\view_02.ply'))) {
     Write-Host "[2/4] Generating synthetic 3D benchmark datasets in $testData..." -ForegroundColor Cyan
     & "$rtDir\tools\gen_test_clouds.exe" --out-dir $testData
     if ($LASTEXITCODE -ne 0) { throw "Synthetic generator failed" }
@@ -41,7 +41,7 @@ if (-not (Test-Path (Join-Path $testData '06_grease_grime_housing\06_grease_grim
     Write-Host "[2/4] Synthetic test_data already present." -ForegroundColor DarkGray
 }
 
-Write-Host "[3/4] Running 32-assertion modular verification suite..." -ForegroundColor Cyan
+Write-Host "[3/4] Running 42-assertion modular & A/B combo verification suite..." -ForegroundColor Cyan
 $livePly = Join-Path $sbDir 'live_uvc_capture_ur12_meters.ply'
 if (Test-Path $livePly) {
     & "$rtDir\tests\synthetic_pipeline_tests.exe" --test-data $testData --live-ply $livePly
