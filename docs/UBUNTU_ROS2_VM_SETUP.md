@@ -20,6 +20,14 @@ A dedicated **Ubuntu 24.04 LTS (Noble) + ROS 2 Jazzy Jalisco** VMware Workstatio
 4. **Press `F10` right inside the `System Security` screen** (`F10 = Accept` at bottom bar — **do not press `Esc`**).
 5. Navigate to **`File` → `Save Changes and Exit`** and press **`F10`** again. Allow the Z820 to complete its cold power-off relay click (or shut down completely for 5 seconds and press Power) so `MSR 0x3a = 0x5` latches across both Xeon sockets.
 
+### Windows 10 Build `18363` Hyper-V vs. VMware Coexistence Note
+* Once `VT-x` is enabled in BIOS, Windows 10 (`HypervisorPresent: True`) powers your native **`Ubuntu 24.04.1 LTS` WSL** environment (`wsl.exe -d Ubuntu-24.04`) immediately—with GCC 13, OpenMP, `CTest`, and **ROS 2 Jazzy Jalisco** (`colcon`, `xacro`, `ur_description`, `bigboi_ros2_viz`) pre-installed and verified!
+* Because Windows 10 Build `18363` (`1909`) predates VMware Workstation 17's WHP user-level monitor (`KB 76918`), if you want to boot the separate **VMware Workstation GUI VM** (`Ubuntu-24.04-ROS2.vmx`) for raw USB xHCI passthrough, run in an elevated PowerShell:
+  ```powershell
+  bcdedit /set hypervisorlaunchtype off
+  ```
+  and reboot (use `bcdedit /set hypervisorlaunchtype auto` to switch back to Hyper-V).
+
 ---
 
 ## 2. Booting, Syncing & Building Inside the VM
