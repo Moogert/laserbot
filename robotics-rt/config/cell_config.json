@@ -23,6 +23,15 @@
     "cog_tool0_m": [0.0325, -0.0112, 0.0359],
     "inertia_tool0_kg_m2": [0.02341, 0.01541, 0.02439]
   },
+  "dresspack_cable_management": {
+    "conduit_model": "Articulated Triflex-R 34mm QBH+Water+CDA + 10.5mm Shielded USB-C/24V",
+    "forearm_clamp_dc01_offset_from_j4_mm": 485.0,
+    "forearm_overhead_riser_mm": 115.0,
+    "spring_retractor_stroke_mm": 360.0,
+    "active_wrist_loop_range_mm": [550.0, 910.0],
+    "qbh_min_bend_radius_mm": 150.0,
+    "max_axial_twist_deg_per_m": 180.0
+  },
   "calibrated_transforms": {
     "T_flange_scanner_ur_pose": [0.06507, -0.08497, 0.04201, 0.13966, -0.21831, 0.05212],
     "T_flange_laser_ur_pose": [0.00000, 0.07500, 0.11000, 0.00000, 0.00000, 0.00000]
@@ -50,8 +59,9 @@
       "dh_a_m": [0.00000, -0.61270, -0.57155, 0.00000, 0.00000, 0.00000],
       "dh_alpha_rad": [1.57080, 0.00000, 0.00000, 1.57080, -1.57080, 0.00000],
       "link_radii_m": [0.08500, 0.07500, 0.06500, 0.05500, 0.05500, 0.05000],
-      "wrist_q5_min_max_rad": [0.15000, 2.98000],
-      "wrist_q6_max_abs_rad": 2.35600,
+      "base_q1_max_abs_rad": 2.87980,
+      "wrist_q5_min_max_rad": [0.20000, 2.40000],
+      "wrist_q6_max_abs_rad": 2.35620,
       "theme_rgb": [0.24000, 0.58000, 0.88000]
     },
     "ur20": {

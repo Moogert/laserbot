@@ -1,0 +1,102 @@
+{
+  "base_wrist_loop_min_mm": 550.0,
+  "optimal_retractor_stroke_mm": 360.0,
+  "active_loop_range_mm": [
+    550.0,
+    910.0
+  ],
+  "forearm_clamp_offset_from_j4_mm": 485.0,
+  "fixed_clamp_vs_spring_retractor_sweep": [
+    {
+      "L_loop_mm": 0,
+      "pass_pct": 13.9,
+      "taut_fails": 304,
+      "droop_or_pinch_fails": 5,
+      "worst_r_min_mm": 3.4,
+      "worst_beam_clear_mm": 98.5
+    },
+    {
+      "L_loop_mm": 80,
+      "pass_pct": 10.1,
+      "taut_fails": 378,
+      "droop_or_pinch_fails": 14,
+      "worst_r_min_mm": 3.4,
+      "worst_beam_clear_mm": 98.5
+    },
+    {
+      "L_loop_mm": 160,
+      "pass_pct": 20.8,
+      "taut_fails": 267,
+      "droop_or_pinch_fails": 22,
+      "worst_r_min_mm": 4.6,
+      "worst_beam_clear_mm": 112.6
+    },
+    {
+      "L_loop_mm": 240,
+      "pass_pct": 27.8,
+      "taut_fails": 185,
+      "droop_or_pinch_fails": 29,
+      "worst_r_min_mm": 24.0,
+      "worst_beam_clear_mm": 174.1
+    },
+    {
+      "L_loop_mm": 300,
+      "pass_pct": 33.7,
+      "taut_fails": 116,
+      "droop_or_pinch_fails": 30,
+      "worst_r_min_mm": 51.7,
+      "worst_beam_clear_mm": 200.5
+    },
+    {
+      "L_loop_mm": 360,
+      "pass_pct": 38.1,
+      "taut_fails": 57,
+      "droop_or_pinch_fails": 30,
+      "worst_r_min_mm": 67.2,
+      "worst_beam_clear_mm": 206.9
+    },
+    {
+      "L_loop_mm": 420,
+      "pass_pct": 40.8,
+      "taut_fails": 4,
+      "droop_or_pinch_fails": 30,
+      "worst_r_min_mm": 67.2,
+      "worst_beam_clear_mm": 206.9
+    }
+  ],
+  "derived_rotational_limits": {
+    "J1_base_pan_deg": [
+      -165.0,
+      165.0
+    ],
+    "J4_wrist1_deg": [
+      -90.0,
+      5.0
+    ],
+    "J5_wrist2_deg": [
+      10.0,
+      132.5
+    ],
+    "J5_wrist2_rad": [
+      0.1745,
+      2.3126
+    ],
+    "J6_wrist3_co_pointing_deg": [
+      -135.0,
+      135.0
+    ],
+    "J6_wrist3_co_pointing_rad": 2.3562,
+    "J6_wrist3_turret90_scan_window_deg": [
+      -45.0,
+      135.0
+    ],
+    "J6_wrist3_turret90_effective_zap_margin_deg": 45.0
+  },
+  "grid_fault_breakdown": {
+    "CABLE_TAUT_PULL": 1570,
+    "QBH_BEND_RADIUS_LT_150MM": 1152,
+    "OK": 1804,
+    "WRIST_PINCH_COLLISION": 373
+  },
+  "svg_chart": "C:\\Users\\js\\Documents\\computeyBits\\laserbot\\docs\\cad\\images\\07_cable_rotational_limits_simulation.svg"
+}

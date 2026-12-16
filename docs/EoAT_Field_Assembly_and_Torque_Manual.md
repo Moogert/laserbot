@@ -8,7 +8,9 @@
 ## 1. Visual Overview & CAD Reference Views
 
 
-![Full UR12e Workcell with Bolted EoAT at Exact 800.0 mm Laser Standoff](cad/images/05_ur12e_full_workcell_iso.png)
+![Full UR12e Workcell with Articulated Triflex Dresspack, 360 mm Spring Retractor & 800.0 mm Laser Beam](cad/images/09_ur12e_workcell_with_dresspack_iso.png)
+
+![Close-Up: DC-01 Forearm Split-Collars, 360 mm Spring-Retractor Rods, Bellmouth Trumpet & USB-C Harness](cad/images/08_dresspack_wrist_swan_neck_closeup.png)
 
 ![3D Exploded Fastener, Split-Clamp, Dowel & Hinge-Shaft Stackup (29 Bodies)](cad/images/04_eoat_exploded_assembly.png)
 
@@ -122,4 +124,37 @@ flowchart LR
 1. Seat the MIRACO onto `05_MIRACO_Bolted_Cradle` over the **`Ã˜4 mm` anti-rotation pin (`P-02`)**.
 2. Insert a **`3/16"` Allen key** up through the **`Ã˜14 mm` bottom access port** in the Master Bridge and tighten the captive **`1/4"-20` screw (`F-06`, DRY)** to **`2.0 â€“ 2.2 NÂ·m` (`18 â€“ 19 in-lb`)**.
 3. Connect the right-angle **USB-C 3.2 screw-locking cable**, set PolyScope payload (`2.40 kg`, `CoG = [+32.5, -11.2, +35.9 mm]`), and run the **8-Pose Eye-in-Hand Calibration (`CALIB` tab)** in the LaserBot HMI before first `Dry: RED` (`650 nm`) pointer verification!
+
+---
+
+## 6. Cable Management Dresspack & 3D Rotational Limit Simulation
+
+> [!WARNING]
+> **Critical Hardware Finding from 3D Elastic Simulation (`4,899` Wrist Postures):**
+> A **rigid fixed clamp** on the forearm (`0 mm` stroke) fails across **`86.1%`** of wrist posturesâ€”either buckling the `2000W` `QBH` silica fiber below its **`150.0 mm` minimum bend radius** on inward `J6` rolls or yanking taut on outward `J6` rolls. Installing the **`360 mm`-stroke Forearm Spring Retractor (`DC-01`) + `115 mm` Overhead Bellmouth Trumpet** (`485 mm` behind `J4`) maintains a self-tensioned **`550â€“910 mm`** overhead swan-neck arch (`R_min = 193.9 mm` at nominal `q6 = 0Â°` and `+218 mm` clearance to the `2000W` laser cone).
+
+![3D Elastic Umbilical Simulation â€” QBH Bend Radius, Retractor Stroke & Safe Joint Envelope](cad/images/07_cable_rotational_limits_simulation.svg)
+
+### 6A. Dresspack Hardware Bill of Materials (`06_Dresspack_Clamps` & `07_Umbilicals`)
+
+| Callout | Component | Spec / Equivalent COTS | Mounting Location & Torque | Qty |
+| :--- | :--- | :--- | :--- | :---: |
+| **DC-01** | Forearm Split-Collar Pair + `360 mm` Spring Retractor + PTFE Bellmouth Trumpet | `Ã˜96 mm` `PA12`/`6061` collars (`115 mm` riser) + `igus TR.RSP.40` twin fiberglass rods | `86 mm` & `345 mm` ahead of `J3` Elbow (`M5` pinch @ **`3.0 NÂ·m`**) | 1 set |
+| **DC-02** | Upper-Arm Split-Collar Saddles + `igubal` Swivel Rings | `Ã˜116 mm` `PA12`/`6061` collars (`72 mm` lateral standoff) + `TRE.40` swivel | `22%` & `76%` along `612.7 mm` Upper Arm (`M5` @ **`3.0 NÂ·m`**) | 2 |
+| **DC-03** | Pedestal Base Strain-Relief Bulkhead | `Ã˜230 mm` collar + flared anchor saddle | `Z = -450 mm` on pedestal (`M6` @ **`6.5 NÂ·m`**) | 1 |
+| **CD-01** | Articulated Multi-Axis Laser Conduit | `igus Triflex R TRE.40` (`Ã˜34â€“40 mm`, mechanical **`R_min = 150 mm`** lock) | Houses armored `QBH` fiber + `2Ã— Ã˜8 mm` chiller water + `Ã˜6 mm` `CDA` | `3.2 m` |
+| **CD-02** | Shielded Sensor & Safety Branch | `Ã˜10.5 mm` EMI-braided sleeve (`R_min = 45 mm`), routed **separate** from `2000W` power | Active screw-locking `USB-C 3.2` (`5 Gbps`) + `4-wire 24V` solenoid/reed | `3.4 m` |
+
+### 6B. Enforced PolyScope & C++20 Planner Joint Rotational Limits
+
+Enter these exact joint position limits in **PolyScope â†’ Installation â†’ Safety â†’ Joint Limits** (already synced into `robotics-rt/config/cell_config.json` and `ur12_kinematics_collision.hpp`):
+
+| UR12e Joint | Factory UR Limit | **Enforced Dresspack Limit** | Limiting Physical Mechanism |
+| :--- | :---: | :---: | :--- |
+| **`J1` (Base Pan)** | `Â±360Â°` | **`-165Â°` to `+165Â°`** (`Â±2.880 rad`) | Prevents `CD-01` conduit wrapping around pedestal above `DC-03` bulkhead |
+| **`J4` (Wrist 1 Pitch)** | `Â±360Â°` | **`-180Â°` to `-20Â°`** *(working band)* | Keeps EoAT `QBH` saddle oriented into overhead swan-neck hemisphere |
+| **`J5` (Wrist 2 Bend)** | `Â±360Â°` | **`+11.5Â°` to `+137.5Â°`** (`[0.20, 2.40] rad`) | `< 11.5Â°` kinks `QBH` into forearm; **`> 137.5Â°` folds `QBH` below `R = 150 mm`** |
+| **`J6` (Wrist 3 Roll â€” Co-Pointing)** | `Â±360Â°` | **`-135Â°` to `+135Â°` peak** (`Â±110Â°` cont.) | `360 mm` retractor hard stop (`910 mm` max payout) & `â‰¤ 180Â°/m` hose twist |
+| **`J6` (`90Â°` Side-Turret Mode)** | `Â±360Â°` | **`Â±45Â°` effective zap window** | `90Â°` scan-to-zap index consumes `90Â°` of `135Â°` budget *(keep Co-Pointing default)* |
+
 

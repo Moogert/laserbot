@@ -265,9 +265,11 @@ public:
         std::vector<UrJoints> umbilicalValid;
         auto filterUmbilical = [&](const std::vector<UrJoints>& cands) {
             for (const auto& s : cands) {
-                bool wristOk = (std::fabs(s.q[5]) <= prof.wristQ6MaxAbs) &&
+                bool baseOk  = (std::fabs(wrapPi(s.q[0])) <= prof.baseQ1MaxAbs);
+                bool wristOk = baseOk &&
+                               (std::fabs(s.q[5]) <= prof.wristQ6MaxAbs) &&
                                (std::fabs(s.q[4]) >= prof.wristQ5Min && std::fabs(s.q[4]) <= prof.wristQ5Max);
-                if (prof.kinematicFamily != "ur") wristOk = (std::fabs(s.q[5]) <= prof.wristQ6MaxAbs);
+                if (prof.kinematicFamily != "ur") wristOk = baseOk && (std::fabs(s.q[5]) <= prof.wristQ6MaxAbs);
                 if (wristOk && turret90Mode) {
                     bool plus90Ok  = (std::fabs(s.q[5] + 0.5 * kPi) <= prof.wristQ6MaxAbs);
                     bool minus90Ok = (std::fabs(s.q[5] - 0.5 * kPi) <= prof.wristQ6MaxAbs);

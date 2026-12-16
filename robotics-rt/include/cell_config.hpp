@@ -20,9 +20,10 @@ struct RobotProfile {
     std::array<double, 6> dhA     = { 0.0,    -0.6127,  -0.57155, 0.0,      0.0,     0.0     };
     std::array<double, 6> dhAlpha = { kPi/2.0, 0.0,      0.0,     kPi/2.0, -kPi/2.0, 0.0     };
     std::array<double, 6> linkRadii = { 0.085, 0.075, 0.065, 0.055, 0.055, 0.050 };
-    double wristQ5Min = 0.15;
-    double wristQ5Max = 2.98;
-    double wristQ6MaxAbs = 2.356;
+    double baseQ1MaxAbs  = 2.8798; // +/-165 deg DC-03 pedestal bulkhead umbilical wrap limit
+    double wristQ5Min    = 0.2000; // >= 11.5 deg straight-wrist QBH bend-radius guard (R >= 150mm)
+    double wristQ5Max    = 2.4000; // <= 137.5 deg fold-back QBH bend-radius guard (tightened from 2.98 rad via 3D dresspack sim!)
+    double wristQ6MaxAbs = 2.3562; // +/-135 deg peak J6 roll (with 360mm forearm spring retractor)
     std::array<double, 3> themeRgb = { 0.24, 0.58, 0.88 };
 };
 
@@ -241,6 +242,7 @@ struct CellConfig {
                 readArr(sub, "wrist_q5_min_max_rad", q5mm, 2);
                 prof.wristQ5Min = q5mm[0]; prof.wristQ5Max = q5mm[1];
                 readNum(sub, "wrist_q6_max_abs_rad", prof.wristQ6MaxAbs);
+                readNum(sub, "base_q1_max_abs_rad", prof.baseQ1MaxAbs);
                 cfg.robots[rid] = prof;
                 cur = bEnd;
                 size_t nextComma = txt.find(',', cur);

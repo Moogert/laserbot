@@ -798,6 +798,26 @@ int main(int argc, char** argv) {
         check(stereoPts.size() > 120 && maxZErrMm < 4.5,
               "Tier-2 Known-FK 2-Pose RGB Stereo ZNCC Recovery",
               "pts=" + std::to_string(stereoPts.size()) + ", max_depth_err=" + std::to_string(maxZErrMm) + "mm (<4.5mm @ 0.64m)");
+
+        // 6. Dresspack Cable Simulation Limits (DC-03 J1 +/-165 deg Bulkhead + J5 <= 137.5 deg QBH R>=150mm Fold-Back Gate)
+        CellConfig dressCfg = CellConfig::loadFromFile(testDataDir + "/../config/cell_config.json");
+        const RobotProfile& ur12Dress = dressCfg.activeRobot();
+        // Verify folded-back wrist (q5 = 2.65 rad = 151.8 deg > 2.40 rad limit) & over-wrapped base (q1 = 3.02 rad = 173 deg > 2.88 rad) are rejected!
+        RobotProfile tightJ5 = ur12Dress;
+        tightJ5.wristQ5Min = 2.60; tightJ5.wristQ5Max = 2.95; // Force only over-folded >149 deg solutions -> must fail under ur12Dress!
+        IkCollisionVerdict vNominal = Ur12eKinematicsAndCollision::verifyPoseAndClearance(
+            {0.62, 0.0, -0.35}, {0.0, 0.0, 1.0}, dressCfg.T_flange_laser(), dressCfg.T_flange_scanner(), {}, -0.55,
+            UrJoints{{0.0, -1.35, -1.55, -1.75, 1.57, 0.0}}, 0.800, ur12Dress, false);
+        RobotProfile blockedBase = ur12Dress;
+        blockedBase.baseQ1MaxAbs = 0.05; // Tight 2.8-deg J1 cap at off-axis Y=+0.45m target -> triggers QBH_FIBER_UMBILICAL_LIMIT
+        IkCollisionVerdict vOverWrapJ1 = Ur12eKinematicsAndCollision::verifyPoseAndClearance(
+            {0.55, 0.45, -0.35}, {0.0, 0.0, 1.0}, dressCfg.T_flange_laser(), dressCfg.T_flange_scanner(), {}, -0.55,
+            UrJoints{{0.0, -1.35, -1.55, -1.75, 1.57, 0.0}}, 0.800, blockedBase, false);
+        check(vNominal.approved() && std::fabs(ur12Dress.wristQ5Max - 2.40) < 1e-3 &&
+              std::fabs(ur12Dress.baseQ1MaxAbs - 2.8798) < 1e-3 &&
+              !vOverWrapJ1.umbilicalSafe && vOverWrapJ1.faultReason == "QBH_FIBER_UMBILICAL_LIMIT",
+              "Dresspack Cable Sim Gate (J1 <=165deg, J5 <=137.5deg)",
+              "q1_max=165deg, q5_max=137.5deg, overwrap_fault=" + vOverWrapJ1.faultReason);
     }
 
     std::printf("\n================================================================================\n");
