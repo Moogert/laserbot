@@ -1,0 +1,26 @@
+[Unit]
+Description=LaserBot (Big-Boi-Laser) Real-Time Operator HMI & Safety Gate Daemon
+After=network-online.target systemd-udev-settle.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lasertech
+Group=lasertech
+SupplementaryGroups=video plugdev dialout realtime
+WorkingDirectory=/opt/laserbot
+ExecStart=/opt/laserbot/robotics-rt/build_linux/operator_server --repo-root /opt/laserbot --port 48220
+Restart=always
+RestartSec=2
+
+# Deterministic 500 Hz RTDE & OpenMP AVX scheduling privileges (no root required!)
+CPUAffinity=2-7
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=80
+LimitMEMLOCK=infinity
+LimitRTPRIO=95
+AmbientCapabilities=CAP_SYS_NICE CAP_IPC_LOCK
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

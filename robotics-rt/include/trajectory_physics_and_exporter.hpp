@@ -207,8 +207,9 @@ public:
                     double stepCost = 0.0;
                     double maxJump = 0.0;
                     for (int j = 0; j < 6; ++j) {
-                        double dq = Ur12eKinematicsAndCollision::wrapPi(
-                            wps[k].candidateBranches[b].q[size_t(j)] - wps[k - 1].candidateBranches[a].q[size_t(j)]);
+                        // J1 (j=0) and J6 (j=5) have physical umbilical stops inside +/-pi -> never wrap across +/-180 deg!
+                        double rawDiff = wps[k].candidateBranches[b].q[size_t(j)] - wps[k - 1].candidateBranches[a].q[size_t(j)];
+                        double dq = (j == 0 || j == 5) ? rawDiff : Ur12eKinematicsAndCollision::wrapPi(rawDiff);
                         double adq = std::fabs(dq);
                         if (adq > maxJump) maxJump = adq;
                         stepCost += kJointWeights[j] * dq * dq;
@@ -267,11 +268,11 @@ public:
 
             double stepMaxRad = 0.0;
             for (int j = 0; j < 6; ++j) {
-                double dq = Ur12eKinematicsAndCollision::wrapPi(
-                    wps[k].verifiedJoints.q[size_t(j)] - wps[k - 1].verifiedJoints.q[size_t(j)]);
-                if (unwrapContinuous) {
+                double rawDiff = wps[k].verifiedJoints.q[size_t(j)] - wps[k - 1].verifiedJoints.q[size_t(j)];
+                double dq = (j == 0 || j == 5) ? rawDiff : Ur12eKinematicsAndCollision::wrapPi(rawDiff);
+                if (unwrapContinuous && j >= 1 && j <= 4) {
                     double unwrapped = wps[k - 1].verifiedJoints.q[size_t(j)] + dq;
-                    if (j < 5 && std::fabs(unwrapped) < 6.15) {
+                    if (std::fabs(unwrapped) < 6.15) {
                         wps[k].verifiedJoints.q[size_t(j)] = unwrapped;
                     }
                 }

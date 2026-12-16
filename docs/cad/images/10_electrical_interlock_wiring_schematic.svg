@@ -1,0 +1,329 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1640 1130" width="1640" height="1130" font-family="Segoe UI, Roboto, Consolas, sans-serif">
+<defs>
+  <marker id="arrRed" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#ff5c5c"/></marker>
+  <marker id="arrGrn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#3fb950"/></marker>
+  <marker id="arrBlu" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#38bdf8"/></marker>
+  <marker id="arrAmb" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#f59e0b"/></marker>
+  <marker id="arrPur" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#c084fc"/></marker>
+  <marker id="arrMag" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#f472b6"/></marker>
+</defs>
+<rect x="0" y="0" width="1640" height="1130" fill="#0b1018"/>
+<g stroke="#141d2b" stroke-width="1">
+  <line x1="40" y1="74" x2="40" y2="1074"/>
+  <line x1="80" y1="74" x2="80" y2="1074"/>
+  <line x1="120" y1="74" x2="120" y2="1074"/>
+  <line x1="160" y1="74" x2="160" y2="1074"/>
+  <line x1="200" y1="74" x2="200" y2="1074"/>
+  <line x1="240" y1="74" x2="240" y2="1074"/>
+  <line x1="280" y1="74" x2="280" y2="1074"/>
+  <line x1="320" y1="74" x2="320" y2="1074"/>
+  <line x1="360" y1="74" x2="360" y2="1074"/>
+  <line x1="400" y1="74" x2="400" y2="1074"/>
+  <line x1="440" y1="74" x2="440" y2="1074"/>
+  <line x1="480" y1="74" x2="480" y2="1074"/>
+  <line x1="520" y1="74" x2="520" y2="1074"/>
+  <line x1="560" y1="74" x2="560" y2="1074"/>
+  <line x1="600" y1="74" x2="600" y2="1074"/>
+  <line x1="640" y1="74" x2="640" y2="1074"/>
+  <line x1="680" y1="74" x2="680" y2="1074"/>
+  <line x1="720" y1="74" x2="720" y2="1074"/>
+  <line x1="760" y1="74" x2="760" y2="1074"/>
+  <line x1="800" y1="74" x2="800" y2="1074"/>
+  <line x1="840" y1="74" x2="840" y2="1074"/>
+  <line x1="880" y1="74" x2="880" y2="1074"/>
+  <line x1="920" y1="74" x2="920" y2="1074"/>
+  <line x1="960" y1="74" x2="960" y2="1074"/>
+  <line x1="1000" y1="74" x2="1000" y2="1074"/>
+  <line x1="1040" y1="74" x2="1040" y2="1074"/>
+  <line x1="1080" y1="74" x2="1080" y2="1074"/>
+  <line x1="1120" y1="74" x2="1120" y2="1074"/>
+  <line x1="1160" y1="74" x2="1160" y2="1074"/>
+  <line x1="1200" y1="74" x2="1200" y2="1074"/>
+  <line x1="1240" y1="74" x2="1240" y2="1074"/>
+  <line x1="1280" y1="74" x2="1280" y2="1074"/>
+  <line x1="1320" y1="74" x2="1320" y2="1074"/>
+  <line x1="1360" y1="74" x2="1360" y2="1074"/>
+  <line x1="1400" y1="74" x2="1400" y2="1074"/>
+  <line x1="1440" y1="74" x2="1440" y2="1074"/>
+  <line x1="1480" y1="74" x2="1480" y2="1074"/>
+  <line x1="1520" y1="74" x2="1520" y2="1074"/>
+  <line x1="1560" y1="74" x2="1560" y2="1074"/>
+  <line x1="1600" y1="74" x2="1600" y2="1074"/>
+  <line x1="20" y1="80" x2="1620" y2="80"/>
+  <line x1="20" y1="120" x2="1620" y2="120"/>
+  <line x1="20" y1="160" x2="1620" y2="160"/>
+  <line x1="20" y1="200" x2="1620" y2="200"/>
+  <line x1="20" y1="240" x2="1620" y2="240"/>
+  <line x1="20" y1="280" x2="1620" y2="280"/>
+  <line x1="20" y1="320" x2="1620" y2="320"/>
+  <line x1="20" y1="360" x2="1620" y2="360"/>
+  <line x1="20" y1="400" x2="1620" y2="400"/>
+  <line x1="20" y1="440" x2="1620" y2="440"/>
+  <line x1="20" y1="480" x2="1620" y2="480"/>
+  <line x1="20" y1="520" x2="1620" y2="520"/>
+  <line x1="20" y1="560" x2="1620" y2="560"/>
+  <line x1="20" y1="600" x2="1620" y2="600"/>
+  <line x1="20" y1="640" x2="1620" y2="640"/>
+  <line x1="20" y1="680" x2="1620" y2="680"/>
+  <line x1="20" y1="720" x2="1620" y2="720"/>
+  <line x1="20" y1="760" x2="1620" y2="760"/>
+  <line x1="20" y1="800" x2="1620" y2="800"/>
+  <line x1="20" y1="840" x2="1620" y2="840"/>
+  <line x1="20" y1="880" x2="1620" y2="880"/>
+  <line x1="20" y1="920" x2="1620" y2="920"/>
+  <line x1="20" y1="960" x2="1620" y2="960"/>
+  <line x1="20" y1="1000" x2="1620" y2="1000"/>
+  <line x1="20" y1="1040" x2="1620" y2="1040"/>
+</g>
+<rect x="20" y="16" width="1600" height="52" rx="8" fill="#131b28" stroke="#2c3b52" stroke-width="1.5"/>
+<text x="38" y="39" fill="#f1f5f9" font-size="17" font-weight="700">LASERBOT // SHOP-FLOOR DIN-RAIL &amp; CLASS-4 LASER SAFETY INTERLOCK SCHEMATIC (UR12e + RelFar FWH20 V4 + MIRACO)</text>
+<text x="38" y="58" fill="#94a3b8" font-size="12" font-family="Consolas, monospace">All Safety Loops Fail-Closed (0V / Open = Beam OFF &amp; Blast Visor Spring-Seated) · Separate EMI-Shielded Sensor Conduit CD-02 · Drawing Rev 1.4</text>
+<rect x="1395" y="26" width="210" height="32" rx="6" fill="#2a1215" stroke="#ff5c5c" stroke-width="1.2"/>
+<text x="1500" y="47" fill="#ff8a8a" font-size="12" font-weight="700" text-anchor="middle">IEC 60825-1 CLASS 4 · 2000W</text>
+<rect x="30" y="92" width="390" height="560" rx="8" fill="#111824" stroke="#38bdf8" stroke-width="1.8"/>
+<rect x="30" y="92" width="390" height="38" rx="8" fill="#38bdf8" fill-opacity="0.18"/>
+<line x1="30" y1="130" x2="420" y2="130" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="44" y="113" fill="#f8fafc" font-size="13.5" font-weight="700">1. UR12e CONTROL BOX (24VDC SAFETY &amp; STD I/O)</text>
+<text x="44" y="126" fill="#94a3b8" font-size="10.5" font-family="Consolas, monospace">Cabinet TB-UR · 500 Hz RTDE · Enforced J1 ±165°, J5 ≤137.5°</text>
+<circle cx="420" cy="155" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="410" y="159" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">SI0/SI1</text>
+<text x="332" y="159" fill="#94a3b8" font-size="11" text-anchor="end">Dual-Ch Safeguard (24V)</text>
+<circle cx="420" cy="190" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="410" y="194" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">EI0/EI1</text>
+<text x="332" y="194" fill="#94a3b8" font-size="11" text-anchor="end">System E-Stop (24V)</text>
+<circle cx="420" cy="245" r="4.5" fill="#0b1018" stroke="#3fb950" stroke-width="2"/>
+<text x="410" y="249" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">DO[0]</text>
+<text x="332" y="249" fill="#94a3b8" font-size="11" text-anchor="end">2000W Laser Gate</text>
+<circle cx="420" cy="295" r="4.5" fill="#0b1018" stroke="#f59e0b" stroke-width="2"/>
+<text x="410" y="299" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">DO[1]</text>
+<text x="332" y="299" fill="#94a3b8" font-size="11" text-anchor="end">Visor Open Coil</text>
+<circle cx="420" cy="345" r="4.5" fill="#0b1018" stroke="#f472b6" stroke-width="2"/>
+<text x="410" y="349" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">DO[2]</text>
+<text x="332" y="349" fill="#94a3b8" font-size="11" text-anchor="end">650nm Red Guide</text>
+<circle cx="420" cy="405" r="4.5" fill="#0b1018" stroke="#38bdf8" stroke-width="2"/>
+<text x="410" y="409" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">DI[0]</text>
+<text x="332" y="409" fill="#94a3b8" font-size="11" text-anchor="end">Visor Closed Proof</text>
+<circle cx="420" cy="455" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="410" y="459" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">DI[1]</text>
+<text x="332" y="459" fill="#94a3b8" font-size="11" text-anchor="end">RelFar No-Alarm</text>
+<circle cx="420" cy="505" r="4.5" fill="#0b1018" stroke="#3fb950" stroke-width="2"/>
+<text x="410" y="509" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">DI[2]</text>
+<text x="332" y="509" fill="#94a3b8" font-size="11" text-anchor="end">Laser Active FB</text>
+<circle cx="420" cy="555" r="4.5" fill="#0b1018" stroke="#c084fc" stroke-width="2"/>
+<text x="410" y="559" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">AO[0]</text>
+<text x="332" y="559" fill="#94a3b8" font-size="11" text-anchor="end">0–10V Power Mod</text>
+<circle cx="420" cy="605" r="4.5" fill="#0b1018" stroke="#c084fc" stroke-width="2"/>
+<text x="410" y="609" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">AI[0]</text>
+<text x="332" y="609" fill="#94a3b8" font-size="11" text-anchor="end">4–20mA Pyro</text>
+<rect x="44" y="235" width="150" height="148" rx="6" fill="#0d1420" stroke="#233248"/>
+<text x="52" y="254" fill="#38bdf8" font-size="10" font-weight="700" font-family="Consolas, monospace">URScript Rules:</text>
+<text x="52" y="272" fill="#cbd5e1" font-size="9.5" font-family="Consolas, monospace">• DO[0]=1 ONLY on</text>
+<text x="52" y="286" fill="#cbd5e1" font-size="9.5" font-family="Consolas, monospace">  LASER_CRUISE</text>
+<text x="52" y="304" fill="#cbd5e1" font-size="9.5" font-family="Consolas, monospace">• Halts &lt;8ms if</text>
+<text x="52" y="318" fill="#cbd5e1" font-size="9.5" font-family="Consolas, monospace">  DI[0]/DI[1]==0</text>
+<text x="52" y="336" fill="#f472b6" font-size="9.5" font-family="Consolas, monospace">• Dry: DO[0]==0,</text>
+<text x="52" y="350" fill="#f472b6" font-size="9.5" font-family="Consolas, monospace">  DO[2]==1</text>
+<rect x="30" y="680" width="390" height="370" rx="8" fill="#111824" stroke="#3fb950" stroke-width="1.8"/>
+<rect x="30" y="680" width="390" height="38" rx="8" fill="#3fb950" fill-opacity="0.18"/>
+<line x1="30" y1="718" x2="420" y2="718" stroke="#3fb950" stroke-width="1.2"/>
+<text x="44" y="701" fill="#f8fafc" font-size="13.5" font-weight="700">2. FIELD-TECH APPLIANCE PC (HP Z820 / BOOT ISO)</text>
+<text x="44" y="714" fill="#94a3b8" font-size="10.5" font-family="Consolas, monospace">Ubuntu 24.04 Live/Install ISO · PREEMPT_RT · ROS 2 Jazzy</text>
+<circle cx="420" cy="745" r="4.5" fill="#0b1018" stroke="#38bdf8" stroke-width="2"/>
+<text x="410" y="749" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">ETH0</text>
+<text x="332" y="749" fill="#94a3b8" font-size="11" text-anchor="end">Cat6A 500 Hz RTDE (30002/3)</text>
+<circle cx="420" cy="805" r="4.5" fill="#0b1018" stroke="#f59e0b" stroke-width="2"/>
+<text x="410" y="809" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">RS485</text>
+<text x="332" y="809" fill="#94a3b8" font-size="11" text-anchor="end">Isolated USB-RS485 (120Ω)</text>
+<circle cx="420" cy="995" r="4.5" fill="#0b1018" stroke="#3fb950" stroke-width="2"/>
+<text x="410" y="999" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">USB3.2</text>
+<text x="332" y="999" fill="#94a3b8" font-size="11" text-anchor="end">Active Lock USB-C (5 Gbps)</text>
+<circle cx="420" cy="1030" r="4.5" fill="#0b1018" stroke="#94a3b8" stroke-width="2"/>
+<text x="410" y="1034" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">PE-GND</text>
+<text x="332" y="1034" fill="#94a3b8" font-size="11" text-anchor="end">Cabinet Star Chassis Earth</text>
+<rect x="560" y="92" width="480" height="250" rx="8" fill="#111824" stroke="#ff5c5c" stroke-width="1.8"/>
+<rect x="560" y="92" width="480" height="38" rx="8" fill="#ff5c5c" fill-opacity="0.18"/>
+<line x1="560" y1="130" x2="1040" y2="130" stroke="#ff5c5c" stroke-width="1.2"/>
+<text x="574" y="113" fill="#f8fafc" font-size="13.5" font-weight="700">3. DIN-RAIL SAFETY RELAY K1 (CAT-3 / PLd) &amp; MUTEX K2</text>
+<text x="574" y="126" fill="#94a3b8" font-size="10.5" font-family="Consolas, monospace">Pilz PNOZ s3 / AB MSR127RP + CN8.3 Solenoid Lockout Relay</text>
+<circle cx="560" cy="155" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="570" y="159" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">13-14</text>
+<text x="642" y="159" fill="#94a3b8" font-size="11">Dual OSSD -&gt; UR SI0/SI1</text>
+<circle cx="560" cy="195" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="570" y="199" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">S11-22</text>
+<text x="642" y="199" fill="#94a3b8" font-size="11">Door + E-Stop + LiDAR</text>
+<circle cx="560" cy="295" r="4.5" fill="#0b1018" stroke="#f59e0b" stroke-width="2"/>
+<text x="570" y="299" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">K2-IN</text>
+<text x="642" y="299" fill="#94a3b8" font-size="11">DO[1] Visor Req</text>
+<circle cx="1040" cy="165" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="1030" y="169" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">K1:33</text>
+<text x="952" y="169" fill="#94a3b8" font-size="11" text-anchor="end">Safety Send</text>
+<circle cx="1040" cy="205" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="1030" y="209" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">K1:34</text>
+<text x="952" y="209" fill="#94a3b8" font-size="11" text-anchor="end">Series Ret</text>
+<circle cx="1040" cy="295" r="4.5" fill="#0b1018" stroke="#f59e0b" stroke-width="2"/>
+<text x="1030" y="299" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">K2-NC</text>
+<text x="952" y="299" fill="#94a3b8" font-size="11" text-anchor="end">Visor Coil Out</text>
+<rect x="652" y="232" width="290" height="42" rx="5" fill="#1d1216" stroke="#ff5c5c" stroke-dasharray="4,3"/>
+<text x="797" y="249" fill="#fca5a5" font-size="10.2" font-weight="700" text-anchor="middle">Enclosure Door + Dual E-Stop + nanoScan3</text>
+<text x="797" y="265" fill="#94a3b8" font-size="9.8" font-family="Consolas, monospace" text-anchor="middle">Dual-Channel NC into K1 (S11-S12 / S21-S22)</text>
+<rect x="560" y="372" width="480" height="590" rx="8" fill="#111824" stroke="#f59e0b" stroke-width="1.8"/>
+<rect x="560" y="372" width="480" height="38" rx="8" fill="#f59e0b" fill-opacity="0.18"/>
+<line x1="560" y1="410" x2="1040" y2="410" stroke="#f59e0b" stroke-width="1.2"/>
+<text x="574" y="393" fill="#f8fafc" font-size="13.5" font-weight="700">4. RELFAR FWH20-DC30A-V4-T MAINBOARD &amp; 2000W SOURCE</text>
+<text x="574" y="406" fill="#94a3b8" font-size="10.5" font-family="Consolas, monospace">Manual Ch. 6 V4 I/O · Lens Temp Limit = 50°C (Pwd 666888)</text>
+<circle cx="560" cy="435" r="4.5" fill="#0b1018" stroke="#3fb950" stroke-width="2"/>
+<text x="570" y="439" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">CN6.2</text>
+<text x="642" y="439" fill="#94a3b8" font-size="11">Start (24V Beam Gate)</text>
+<circle cx="560" cy="468" r="4.5" fill="#0b1018" stroke="#94a3b8" stroke-width="2"/>
+<text x="570" y="472" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">CN6.1</text>
+<text x="642" y="472" fill="#94a3b8" font-size="11">0V Signal GND</text>
+<circle cx="560" cy="515" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="570" y="519" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">CN8.5</text>
+<text x="642" y="519" fill="#94a3b8" font-size="11">Out3 Red (Alarm)</text>
+<circle cx="560" cy="555" r="4.5" fill="#0b1018" stroke="#3fb950" stroke-width="2"/>
+<text x="570" y="559" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">CN8.3</text>
+<text x="642" y="559" fill="#94a3b8" font-size="11">Out1 Grn (Active)</text>
+<circle cx="560" cy="605" r="4.5" fill="#0b1018" stroke="#f472b6" stroke-width="2"/>
+<text x="570" y="609" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">CN2.8</text>
+<text x="642" y="609" fill="#94a3b8" font-size="11">650nm Red Guide</text>
+<circle cx="560" cy="655" r="4.5" fill="#0b1018" stroke="#c084fc" stroke-width="2"/>
+<text x="570" y="659" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">DA+</text>
+<text x="642" y="659" fill="#94a3b8" font-size="11">0–10V Power Mod</text>
+<circle cx="560" cy="745" r="4.5" fill="#0b1018" stroke="#f59e0b" stroke-width="2"/>
+<text x="570" y="749" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">CN4.2/3</text>
+<text x="642" y="749" fill="#94a3b8" font-size="11">RS485 A+/B-</text>
+<circle cx="560" cy="795" r="4.5" fill="#0b1018" stroke="#38bdf8" stroke-width="2"/>
+<text x="570" y="799" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">CN7.1/2</text>
+<text x="642" y="799" fill="#94a3b8" font-size="11">Chiller Flow OK</text>
+<circle cx="560" cy="840" r="4.5" fill="#0b1018" stroke="#38bdf8" stroke-width="2"/>
+<text x="570" y="844" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">CN9.1/2</text>
+<text x="642" y="844" fill="#94a3b8" font-size="11">≥0.5 MPa CDA OK</text>
+<circle cx="1040" cy="445" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="1030" y="449" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">CN6.3</text>
+<text x="952" y="449" fill="#94a3b8" font-size="11" text-anchor="end">Injector Send</text>
+<circle cx="1040" cy="505" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="1030" y="509" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">CN6.4</text>
+<text x="952" y="509" fill="#94a3b8" font-size="11" text-anchor="end">Interlock Ret</text>
+<circle cx="1040" cy="595" r="4.5" fill="#0b1018" stroke="#38bdf8" stroke-width="2"/>
+<text x="1030" y="599" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">CN8.1/2</text>
+<text x="952" y="599" fill="#94a3b8" font-size="11" text-anchor="end">24V Auxi.air</text>
+<circle cx="1040" cy="695" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="1030" y="699" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace" text-anchor="end">QBH-OUT</text>
+<text x="952" y="699" fill="#94a3b8" font-size="11" text-anchor="end">2000W Fiber</text>
+<rect x="580" y="872" width="440" height="74" rx="6" fill="#0d1420" stroke="#263549"/>
+<text x="594" y="892" fill="#38bdf8" font-size="10.8" font-weight="700">Chiller &amp; Clean Dry Air (CDA) Pre-Arm Loops (CN7 &amp; CN9):</text>
+<text x="594" y="911" fill="#cbd5e1" font-size="10.2" font-family="Consolas, monospace">• Chiller Alarm Dry-Contact -&gt; CN7.1/CN7.2 (Trips CN8.5 if flow drops)</text>
+<text x="594" y="929" fill="#cbd5e1" font-size="10.2" font-family="Consolas, monospace">• Oil-Free Air Pressure Switch (≥0.5 MPa) -&gt; CN9.1/CN9.2</text>
+<rect x="1180" y="92" width="430" height="535" rx="8" fill="#111824" stroke="#f59e0b" stroke-width="1.8"/>
+<rect x="1180" y="92" width="430" height="38" rx="8" fill="#f59e0b" fill-opacity="0.18"/>
+<line x1="1180" y1="130" x2="1610" y2="130" stroke="#f59e0b" stroke-width="1.2"/>
+<text x="1194" y="113" fill="#f8fafc" font-size="13.5" font-weight="700">5. WRIST EoAT HARDWARE (6061-T6 BOLTED HEAD)</text>
+<text x="1194" y="126" fill="#94a3b8" font-size="10.5" font-family="Consolas, monospace">Payload = 2.40 kg · 360mm Forearm Retractor (DC-01)</text>
+<circle cx="1180" cy="175" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="1190" y="179" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">SW-NOZ</text>
+<text x="1262" y="179" fill="#94a3b8" font-size="11">Clamshell Nozzle Open Switch</text>
+<circle cx="1180" cy="235" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="1190" y="239" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">SW-VIS1</text>
+<text x="1262" y="239" fill="#94a3b8" font-size="11">Blast Visor 0° Closed (Ch-A)</text>
+<circle cx="1180" cy="295" r="4.5" fill="#0b1018" stroke="#f59e0b" stroke-width="2"/>
+<text x="1190" y="299" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">SOL-1+</text>
+<text x="1262" y="299" fill="#94a3b8" font-size="11">24V Visor Coil</text>
+<circle cx="1180" cy="365" r="4.5" fill="#0b1018" stroke="#38bdf8" stroke-width="2"/>
+<text x="1190" y="369" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">SW-VIS2</text>
+<text x="1262" y="369" fill="#94a3b8" font-size="11">Visor Closed Proof (Ch-B -&gt; DI0)</text>
+<circle cx="1180" cy="445" r="4.5" fill="#0b1018" stroke="#38bdf8" stroke-width="2"/>
+<text x="1190" y="449" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">SOL-CDA</text>
+<text x="1262" y="449" fill="#94a3b8" font-size="11">0.6 MPa Optic Air Knife Valve</text>
+<circle cx="1180" cy="525" r="4.5" fill="#0b1018" stroke="#c084fc" stroke-width="2"/>
+<text x="1190" y="529" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">PYRO-1</text>
+<text x="1262" y="529" fill="#94a3b8" font-size="11">IR Spot Pyrometer (0–350°C)</text>
+<circle cx="1180" cy="585" r="4.5" fill="#0b1018" stroke="#ff5c5c" stroke-width="2"/>
+<text x="1190" y="589" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">FWH20</text>
+<text x="1262" y="589" fill="#94a3b8" font-size="11">QBH Saddle (R_min = 193.9 mm)</text>
+<rect x="1385" y="274" width="210" height="44" rx="5" fill="#1f1a10" stroke="#f59e0b"/>
+<text x="1490" y="292" fill="#fcd34d" font-size="10.2" font-weight="700" text-anchor="middle">1N4007 / 24V TVS Across SOL-1</text>
+<text x="1490" y="308" fill="#94a3b8" font-size="9.6" font-family="Consolas, monospace" text-anchor="middle">Clamps inductive spike near USB</text>
+<rect x="1180" y="665" width="430" height="385" rx="8" fill="#111824" stroke="#3fb950" stroke-width="1.8"/>
+<rect x="1180" y="665" width="430" height="38" rx="8" fill="#3fb950" fill-opacity="0.18"/>
+<line x1="1180" y1="703" x2="1610" y2="703" stroke="#3fb950" stroke-width="1.2"/>
+<text x="1194" y="686" fill="#f8fafc" font-size="13.5" font-weight="700">6. REVOPOINT MIRACO (CD-02 EMI-ISOLATED)</text>
+<text x="1194" y="699" fill="#94a3b8" font-size="10.5" font-family="Consolas, monospace">UVC Mode 6 Near-Mode · Separated ≥50mm from CD-01</text>
+<circle cx="1180" cy="995" r="4.5" fill="#0b1018" stroke="#3fb950" stroke-width="2"/>
+<text x="1190" y="999" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">USB-C</text>
+<text x="1262" y="999" fill="#94a3b8" font-size="11">Right-Angle Screw-Lock USB 3.2</text>
+<circle cx="1180" cy="1030" r="4.5" fill="#0b1018" stroke="#94a3b8" stroke-width="2"/>
+<text x="1190" y="1034" fill="#f1f5f9" font-size="11.5" font-weight="700" font-family="Consolas, monospace">SHIELD</text>
+<text x="1262" y="1034" fill="#94a3b8" font-size="11">360° Braid -&gt; Cabinet Star PE ONLY</text>
+<rect x="1200" y="720" width="390" height="118" rx="6" fill="#0d1420" stroke="#233a2f"/>
+<text x="1215" y="742" fill="#4ade80" font-size="11.5" font-weight="700">EMI &amp; Ground-Loop Prevention Rule:</text>
+<text x="1215" y="763" fill="#cbd5e1" font-size="10.5" font-family="Consolas, monospace">• Route CD-02 (USB-C + 24V Visor) on opposite side</text>
+<text x="1215" y="780" fill="#cbd5e1" font-size="10.5" font-family="Consolas, monospace">  of arm from CD-01 (QBH + Laser Power).</text>
+<text x="1215" y="800" fill="#cbd5e1" font-size="10.5" font-family="Consolas, monospace">• Isolate 05_MIRACO_Cradle on Viton washers; ground</text>
+<text x="1215" y="817" fill="#cbd5e1" font-size="10.5" font-family="Consolas, monospace">  braided shield ONLY at Cabinet PE-GND (no loop!).</text>
+<path d="M 560,155 L 420,155" fill="none" stroke="#ff5c5c" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#arrRed)"/>
+<rect x="438.5" y="135" width="103.0" height="16" rx="3" fill="#0b1018" stroke="#ff5c5c" stroke-width="0.9"/>
+<text x="490" y="147" fill="#ff5c5c" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-01 Dual-OSSD</text>
+<path d="M 420,245 L 532,245 L 532,435 L 560,435" fill="none" stroke="#3fb950" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#arrGrn)"/>
+<rect x="433.2" y="222" width="109.5" height="16" rx="3" fill="#0b1018" stroke="#3fb950" stroke-width="0.9"/>
+<text x="488" y="234" fill="#3fb950" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-02 DO[0] Gate</text>
+<path d="M 420,295 L 560,295" fill="none" stroke="#f59e0b" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrAmb)"/>
+<rect x="443.5" y="273" width="77.0" height="16" rx="3" fill="#0b1018" stroke="#f59e0b" stroke-width="0.9"/>
+<text x="482" y="285" fill="#f59e0b" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-03 DO[1]</text>
+<path d="M 420,345 L 496,345 L 496,605 L 560,605" fill="none" stroke="#f472b6" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrMag)"/>
+<rect x="483.5" y="609" width="77.0" height="16" rx="3" fill="#0b1018" stroke="#f472b6" stroke-width="0.9"/>
+<text x="522" y="621" fill="#f472b6" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-04 650nm</text>
+<path d="M 1180,365 L 1148,365 L 1148,356 L 474,356 L 474,405 L 420,405" fill="none" stroke="#38bdf8" stroke-width="2.0" stroke-linejoin="round" stroke-dasharray="6,3" marker-end="url(#arrBlu)"/>
+<rect x="742.0" y="346" width="116.0" height="16" rx="3" fill="#0b1018" stroke="#38bdf8" stroke-width="0.9"/>
+<text x="800" y="358" fill="#38bdf8" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-05 Visor DI[0]</text>
+<path d="M 560,515 L 458,515 L 458,455 L 420,455" fill="none" stroke="#ff5c5c" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrRed)"/>
+<rect x="471.5" y="492" width="77.0" height="16" rx="3" fill="#0b1018" stroke="#ff5c5c" stroke-width="0.9"/>
+<text x="510" y="504" fill="#ff5c5c" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-06 Alarm</text>
+<path d="M 560,555 L 442,555 L 442,505 L 420,505" fill="none" stroke="#3fb950" stroke-width="2.0" stroke-linejoin="round" marker-end="url(#arrGrn)"/>
+<rect x="468.2" y="559" width="83.5" height="16" rx="3" fill="#0b1018" stroke="#3fb950" stroke-width="0.9"/>
+<text x="510" y="571" fill="#3fb950" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-07 Active</text>
+<path d="M 420,555 L 478,555 L 478,655 L 560,655" fill="none" stroke="#c084fc" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrPur)"/>
+<rect x="477.5" y="659" width="77.0" height="16" rx="3" fill="#0b1018" stroke="#c084fc" stroke-width="0.9"/>
+<text x="516" y="671" fill="#c084fc" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-08 0-10V</text>
+<path d="M 1180,525 L 1132,525 L 1132,645 L 438,645 L 438,605 L 420,605" fill="none" stroke="#c084fc" stroke-width="2.0" stroke-linejoin="round" stroke-dasharray="6,3" marker-end="url(#arrPur)"/>
+<rect x="712.8" y="635" width="174.5" height="16" rx="3" fill="#0b1018" stroke="#c084fc" stroke-width="0.9"/>
+<text x="800" y="647" fill="#c084fc" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-09 Pyro 4-20mA (&lt;135°C)</text>
+<path d="M 420,745 L 456,745 L 456,652 L 360,652" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrBlu)"/>
+<rect x="433.2" y="694" width="109.5" height="16" rx="3" fill="#0b1018" stroke="#38bdf8" stroke-width="0.9"/>
+<text x="488" y="706" fill="#38bdf8" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-10 Cat6A RTDE</text>
+<path d="M 420,805 L 520,805 L 520,745 L 560,745" fill="none" stroke="#f59e0b" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrAmb)"/>
+<rect x="436.5" y="809" width="103.0" height="16" rx="3" fill="#0b1018" stroke="#f59e0b" stroke-width="0.9"/>
+<text x="488" y="821" fill="#f59e0b" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-11 RS485 STP</text>
+<path d="M 1040,445 L 1066,445 L 1066,165 L 1040,165" fill="none" stroke="#ff5c5c" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrRed)"/>
+<rect x="1062.2" y="402" width="83.5" height="16" rx="3" fill="#0b1018" stroke="#ff5c5c" stroke-width="0.9"/>
+<text x="1104" y="414" fill="#ff5c5c" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-12A CN6.3</text>
+<path d="M 1040,205 L 1092,205 L 1092,175 L 1180,175" fill="none" stroke="#ff5c5c" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrRed)"/>
+<rect x="1073.8" y="146" width="96.5" height="16" rx="3" fill="#0b1018" stroke="#ff5c5c" stroke-width="0.9"/>
+<text x="1122" y="158" fill="#ff5c5c" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-12B Door OK</text>
+<path d="M 1180,185 L 1112,185 L 1112,235 L 1180,235" fill="none" stroke="#ff5c5c" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrRed)"/>
+<rect x="1067.0" y="200" width="90.0" height="16" rx="3" fill="#0b1018" stroke="#ff5c5c" stroke-width="0.9"/>
+<text x="1112" y="212" fill="#ff5c5c" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">Nozzle+Visor</text>
+<path d="M 1180,245 L 1086,245 L 1086,505 L 1040,505" fill="none" stroke="#ff5c5c" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrRed)"/>
+<rect x="1076.2" y="495" width="83.5" height="16" rx="3" fill="#0b1018" stroke="#ff5c5c" stroke-width="0.9"/>
+<text x="1118" y="507" fill="#ff5c5c" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-12C CN6.4</text>
+<path d="M 1040,295 L 1180,295" fill="none" stroke="#f59e0b" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrAmb)"/>
+<rect x="1058.5" y="271" width="103.0" height="16" rx="3" fill="#0b1018" stroke="#f59e0b" stroke-width="0.9"/>
+<text x="1110" y="283" fill="#f59e0b" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-13 24V Visor</text>
+<path d="M 1040,595 L 1154,595 L 1154,445 L 1180,445" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrBlu)"/>
+<rect x="1067.8" y="600" width="96.5" height="16" rx="3" fill="#0b1018" stroke="#38bdf8" stroke-width="0.9"/>
+<text x="1116" y="612" fill="#38bdf8" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">W-14 Auxi.air</text>
+<path d="M 1040,695 L 1164,695 L 1164,585 L 1180,585" fill="none" stroke="#ff5c5c" stroke-width="4.2" stroke-linejoin="round" marker-end="url(#arrRed)"/>
+<rect x="1022.8" y="704" width="174.5" height="16" rx="3" fill="#0b1018" stroke="#ff5c5c" stroke-width="0.9"/>
+<text x="1110" y="716" fill="#ff5c5c" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">CD-01 QBH Fiber (R≥150mm)</text>
+<path d="M 1180,995 L 420,995" fill="none" stroke="#3fb950" stroke-width="3.0" stroke-linejoin="round" marker-end="url(#arrGrn)"/>
+<rect x="599.0" y="975" width="402.0" height="16" rx="3" fill="#0b1018" stroke="#3fb950" stroke-width="0.9"/>
+<text x="800" y="987" fill="#3fb950" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">CD-02 Active Screw-Lock USB-C 3.2 (5 Gbps, Separate Conduit)</text>
+<path d="M 1180,1030 L 420,1030" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-linejoin="round" stroke-dasharray="5,4" marker-end="url(#arrBlu)"/>
+<rect x="638.0" y="1034" width="324.0" height="16" rx="3" fill="#0b1018" stroke="#94a3b8" stroke-width="0.9"/>
+<text x="800" y="1046" fill="#94a3b8" font-size="10" font-weight="700" font-family="Consolas, monospace" text-anchor="middle">360° Braid Shield -&gt; Star PE ONLY (Open at EoAT)</text>
+<rect x="20" y="1084" width="1600" height="34" rx="6" fill="#131b28" stroke="#263549"/>
+<text x="36" y="1106" fill="#ff5c5c" font-size="11" font-weight="700">■ RED: Cat-3 Safety / CN6 Series Loop (18 AWG)</text>
+<text x="415" y="1106" fill="#3fb950" font-size="11" font-weight="700">■ GREEN: Beam Gate / Active USB-C 3.2</text>
+<text x="705" y="1106" fill="#f59e0b" font-size="11" font-weight="700">■ AMBER: 24V Visor Solenoid / RS485</text>
+<text x="985" y="1106" fill="#38bdf8" font-size="11" font-weight="700">■ CYAN: 24V DI / CDA / RTDE</text>
+<text x="1235" y="1106" fill="#c084fc" font-size="11" font-weight="700">■ PURPLE: Analog 0–10V &amp; Pyro (22 AWG STP)</text>
+</svg>

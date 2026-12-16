@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 430" width="1280" height="430" font-family="Segoe UI, Arial, sans-serif">
+  <rect width="1280" height="430" fill="#0d131d"/>
+  <rect x="20" y="16" width="1240" height="52" rx="10" fill="#172234" stroke="#f59e0b" stroke-width="2"/>
+  <text x="42" y="49" fill="#ffffff" font-size="23" font-weight="800">FIRST-TIME STARTUP IN 4 EASY STEPS (USB STICK + SPOTTED BOARD)</text>
+
+  <!-- Step 1 -->
+  <g transform="translate(22, 86)">
+    <rect width="295" height="322" rx="12" fill="#131b29" stroke="#38bdf8" stroke-width="2"/>
+    <circle cx="42" cy="40" r="20" fill="#38bdf8"/><text x="42" y="47" fill="#0b1018" font-size="20" font-weight="900" text-anchor="middle">1</text>
+    <text x="74" y="47" fill="#ffffff" font-size="18" font-weight="800">BOOT USB STICK</text>
+    <rect x="92" y="84" width="110" height="56" rx="8" fill="#1e293b" stroke="#7dd3fc" stroke-width="2"/>
+    <rect x="202" y="98" width="26" height="28" rx="3" fill="#cbd5e1"/>
+    <text x="147" y="118" fill="#7dd3fc" font-size="14" font-weight="800" text-anchor="middle">LASERBOT</text>
+    <text x="147" y="185" fill="#e2e8f0" font-size="15.5" text-anchor="middle">Plug in LaserBot USB stick</text>
+    <text x="147" y="210" fill="#e2e8f0" font-size="15.5" text-anchor="middle">&amp; turn on PC.</text>
+    <text x="147" y="248" fill="#4ade80" font-size="15" font-weight="700" text-anchor="middle">Pick #1 to Install PC</text>
+    <text x="147" y="272" fill="#94a3b8" font-size="14" text-anchor="middle">(or #2 for Quick Test Mode)</text>
+  </g>
+
+  <!-- Step 2 -->
+  <g transform="translate(336, 86)">
+    <rect width="295" height="322" rx="12" fill="#131b29" stroke="#3fb950" stroke-width="2"/>
+    <circle cx="42" cy="40" r="20" fill="#3fb950"/><text x="42" y="47" fill="#0b1018" font-size="20" font-weight="900" text-anchor="middle">2</text>
+    <text x="74" y="47" fill="#ffffff" font-size="18" font-weight="800">CLAMP RING BOARD</text>
+    <!-- Mini 4x6 ring board icon -->
+    <rect x="68" y="76" width="160" height="96" rx="6" fill="#090d14" stroke="#94a3b8" stroke-width="2"/>
+    <circle cx="96" cy="100" r="7" fill="none" stroke="#ffffff" stroke-width="2.5"/><circle cx="128" cy="100" r="7" fill="none" stroke="#ffffff" stroke-width="2.5"/><circle cx="160" cy="100" r="7" fill="none" stroke="#ffffff" stroke-width="2.5"/><circle cx="196" cy="100" r="7" fill="none" stroke="#ffffff" stroke-width="2.5"/>
+    <circle cx="96" cy="146" r="7" fill="none" stroke="#ffffff" stroke-width="2.5"/><circle cx="128" cy="146" r="7" fill="none" stroke="#ffffff" stroke-width="2.5"/><circle cx="160" cy="146" r="7" fill="none" stroke="#ffffff" stroke-width="2.5"/><circle cx="196" cy="146" r="7" fill="none" stroke="#ffffff" stroke-width="2.5"/>
+    <text x="147" y="202" fill="#fbbf24" font-size="15.5" font-weight="700" text-anchor="middle">Take OFF shiny plastic bag!</text>
+    <text x="147" y="232" fill="#e2e8f0" font-size="15" text-anchor="middle">Clamp flat on table.</text>
+    <text x="147" y="256" fill="#94a3b8" font-size="14" text-anchor="middle">No tape measure needed—</text>
+    <text x="147" y="278" fill="#94a3b8" font-size="14" text-anchor="middle">camera reads the 24 rings!</text>
+  </g>
+
+  <!-- Step 3 -->
+  <g transform="translate(650, 86)">
+    <rect width="295" height="322" rx="12" fill="#131b29" stroke="#f59e0b" stroke-width="2"/>
+    <circle cx="42" cy="40" r="20" fill="#f59e0b"/><text x="42" y="47" fill="#0b1018" font-size="20" font-weight="900" text-anchor="middle">3</text>
+    <text x="74" y="47" fill="#ffffff" font-size="18" font-weight="800">CLICK 2 BUTTONS</text>
+    <rect x="48" y="84" width="200" height="36" rx="6" fill="#1f2937" stroke="#7dd3fc" stroke-width="1.5"/>
+    <text x="148" y="107" fill="#7dd3fc" font-size="14.5" font-weight="800" text-anchor="middle">Auto-Lock 24 Rings</text>
+    <rect x="48" y="130" width="200" height="36" rx="6" fill="#1f2937" stroke="#4ade80" stroke-width="1.5"/>
+    <text x="148" y="153" fill="#4ade80" font-size="14.5" font-weight="800" text-anchor="middle">8-Pose AX=XB</text>
+    <text x="147" y="204" fill="#e2e8f0" font-size="15" text-anchor="middle">Hold camera ~10 inches</text>
+    <text x="147" y="228" fill="#e2e8f0" font-size="15" text-anchor="middle">(hand-span) above board.</text>
+    <text x="147" y="264" fill="#4ade80" font-size="15.5" font-weight="800" text-anchor="middle">Wait for RMS &lt; 0.3 mm ✓</text>
+  </g>
+
+  <!-- Step 4 -->
+  <g transform="translate(964, 86)">
+    <rect width="294" height="322" rx="12" fill="#131b29" stroke="#f472b6" stroke-width="2"/>
+    <circle cx="42" cy="40" r="20" fill="#f472b6"/><text x="42" y="47" fill="#0b1018" font-size="20" font-weight="900" text-anchor="middle">4</text>
+    <text x="74" y="47" fill="#ffffff" font-size="18" font-weight="800">RED-DOT CHECK</text>
+    <line x1="147" y1="76" x2="147" y2="152" stroke="#ff3b5c" stroke-width="4" stroke-dasharray="6,4"/>
+    <circle cx="147" cy="158" r="9" fill="#ff2a55"/>
+    <text x="147" y="198" fill="#f472b6" font-size="15.5" font-weight="800" text-anchor="middle">Turn ON "Mode: DRY RED"</text>
+    <text x="147" y="224" fill="#e2e8f0" font-size="14.5" text-anchor="middle">Raise arm to 31.5 in (80 cm).</text>
+    <text x="147" y="248" fill="#e2e8f0" font-size="14.5" text-anchor="middle">Jog harmless red dot onto</text>
+    <text x="147" y="272" fill="#ffffff" font-size="15" font-weight="700" text-anchor="middle">4 Corner Rings → Click SAVE!</text>
+  </g>
+</svg>

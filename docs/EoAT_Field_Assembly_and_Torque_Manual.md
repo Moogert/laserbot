@@ -160,3 +160,56 @@ Enter these exact joint position limits in **PolyScope → Installation → Safe
 | **`J6` (Wrist 3 Roll — Co-Pointing)** | `±360°` | **`-135°` to `+135°` peak** (`±110°` cont.) | `360 mm` retractor hard stop (`910 mm` max payout) & `≤ 180°/m` hose twist |
 | **`J6` (`90°` Side-Turret Mode)** | `±360°` | **`±45°` effective zap window** | `90°` scan-to-zap index consumes `90°` of `135°` budget *(keep Co-Pointing default)* |
 
+---
+
+## 7. Shop-Floor DIN-Rail & Class-4 `CN6`/`CN8` Safety Interlock Wiring
+
+> [!CAUTION]
+> **Pure-Hardware Series Interlock Rule (`IEC 60825-1` / `ISO 13849-1 Cat. 3 PLd`):**
+> Never rely on PC software, USB, Ethernet, or URScript alone to block a `2000W` (`1070 nm`) Class-4 beam. Wire **`CN6.Pin3 → K1 (33–34) → SW-NOZ (Clamshell Dust Cover Open) → SW-VIS1 (MIRACO Blast Visor `0°` Closed) → CN6.Pin4`** as a **dry physical series loop** so opening the cell door, pressing E-Stop, closing the nozzle cap, or lifting the scanner visor `> 3 mm` drops the fiber laser enable in **`< 2 ms`** in hardware.
+
+![Shop-Floor Orthogonal DIN-Rail & Class-4 CN6/CN8 Safety Interlock Schematic](cad/images/10_electrical_interlock_wiring_schematic.svg)
+
+### 7A. Master Point-to-Point Wire Schedule (`W-01` – `W-14` & `CD-01/02`)
+
+| Wire Tag | From Terminal | To Terminal | Signal & Fail-Closed Polarity | Spec / Gauge |
+| :--- | :--- | :--- | :--- | :--- |
+| **`W-01`** | `K1` Safety Relay (`13–14`, `23–24`) | `UR12e` `SI0` / `SI1` | Dual-channel `24VDC` Safeguard Stop (`OPEN` = immediate Cat-1 stop) | `2× 18 AWG` Red |
+| **`W-02`** | `UR12e` `DO[0]` (`24V`) | RelFar `CN6.Pin2` (`Start`) | **Primary `2000W` Beam Gate** (`CN6.Pin1` = `0V` return; `HIGH` *only* on `LASER_CRUISE`) | `18 AWG` Grn/Blk |
+| **`W-03`** | `UR12e` `DO[1]` (`24V`) | `K2-IN` Mutex Relay Coil | Requests MIRACO visor open (`0V` default = spring-seated **CLOSED**) | `18 AWG` Amber |
+| **`W-04`** | `UR12e` `DO[2]` (`24V`) | RelFar `CN2.Pin8` / Source | **`650 nm` Red Guide Pointer** (`Dry: RED` touch-off & dry-run trace; `CN6.2` OFF) | `20 AWG` Pink |
+| **`W-05`** | EoAT `SW-VIS2` (Ch-B NO) | `UR12e` `DI[0]` (`24V`) | Visor `0°` Closed Proof (`LOW` = URScript halts in `< 8 ms` before firing) | `22 AWG` Cyan |
+| **`W-06`** | RelFar `CN8.Pin5` (`Out3 Red`) | `UR12e` `DI[1]` (via pull-up) | **Laser Healthy / No-Alarm** (`LOW` trips protective stop on lens `>50°C`, chiller, or air) | `22 AWG` Red/Wht |
+| **`W-07`** | RelFar `CN8.Pin3` (`Out1 Grn`) | `UR12e` `DI[2]` + `K2` Lockout | **Processing Active** (`0V` active-low opens `K2-NC` so visor *cannot* open during beam!) | `22 AWG` Grn/Wht |
+| **`W-08`** | `UR12e` `AO[0]` (`0–10V`) | Laser Source `DA+ / AGND` | `1 kHz` real-time power modulation (`≤ 3.5V` = `35%` cap on `0.8 mm` auto sheet) | `22 AWG` STP |
+| **`W-09`** | EoAT `PYRO-1` (`4–20 mA`) | `UR12e` `AI[0]` | Spot IR pyrometer (`0–350°C`; `≥ 135°C` triggers instant `THERMAL_CUTOFF`) | `22 AWG` STP |
+| **`W-10`** | Appliance PC `ETH0` | `UR12e` Control Box `LAN` | `192.168.56.1 ↔ .101` deterministic `500 Hz` RTDE / `30002` / `30003` | `Cat6A` S/FTP |
+| **`W-11`** | Appliance PC `USB-RS485` | RelFar `CN4.Pin2/3` (`485+/485-`) | Terminated (`120 Ω`) wired waveform/telemetry link (replaces Wi-Fi/BLE in EMI bays) | `22 AWG` STP |
+| **`W-12A..C`** | RelFar `CN6.Pin3` (`Injector`) | `K1:33-34` → `SW-NOZ` → `SW-VIS1` → `CN6.Pin4` | **Hardwired Series Safety Loop** (Door + E-Stop + Nozzle Open + Visor Closed) | `18 AWG` Red |
+| **`W-13`** | `K2-NC` Contact | EoAT `SOL-1+` (`+ 1N4007` diode) | `24VDC` blast-visor open solenoid (`1N4007` / `24V TVS` clamped right at coil!) | `20 AWG` Amber |
+| **`W-14`** | RelFar `CN8.Pin1/2` (`Auxi.air`) | EoAT `SOL-CDA` (`+ 1N4007`) | `0.5–0.8 MPa` oil-free optic air-knife valve (pre/post-purge delay in V4 menu) | `20 AWG` Blue |
+
+### 7B. `0W` Multimeter Pre-Power Sign-Off (Before Energizing `2000W` Chiller/Source)
+1. **Visor Closed (`0°`) + Nozzle Cap Open + Cell Door Closed:** Measure `< 0.8 Ω` continuity from `CN6.Pin3` to `CN6.Pin4`, and `24VDC` (`HIGH`) at `UR12e DI[0]`.
+2. **Lift MIRACO Blast Visor `3 mm` with a `3 mm` Hex Key:** Confirm `CN6.Pin3–CN6.Pin4` snaps to **`OL` (Open Circuit)** and `UR12e DI[0]` drops to `0V`.
+3. **Press Cell E-Stop or Crack Enclosure Door:** Confirm `K1` drops both `UR12e SI0/SI1` and `CN6.Pin3–CN6.Pin4` simultaneously.
+
+---
+
+## 8. Repeatable Field-Tech Bootable ISO (`usb_boot/build_field_iso.sh`)
+
+To deploy identical, zero-configuration Linux controller appliances across multiple shop cells (or re-image a spare PC in 10 minutes):
+* **Build Seed + Single-Stick Bootable ISO (in Ubuntu 24.04 / WSL):**
+  ```bash
+  # Fast offline NoCloud Seed + Prebuilt Binary Payload ISO (~25 MB, <10s):
+  bash usb_boot/build_field_iso.sh --seed-only
+
+  # Full single-stick Hybrid UEFI + BIOS Ubuntu 24.04.1 LTS Field Appliance ISO:
+  bash usb_boot/build_field_iso.sh --download-ubuntu-2404
+  ```
+* **What Every Field Stick Pre-Configures Automatically:**
+  1. **Boot Menu Choice:** `1. Automated Appliance Install` (prompts before wiping target disk) or `2. Live Bench Diagnostics (RAM-Only — touches zero hard drives)`.
+  2. **Zero-Sudo Hardware Rules:** Installs `/etc/udev/rules.d/99-revopoint-miraco.rules` (`VID 2207` USB autosuspend disabled + `/dev/ttyRelFar485` symlink).
+  3. **Real-Time Scheduling & Network:** Installs `linux-lowlatency`, `@realtime` `SCHED_FIFO:80` + `mlockall`, static `192.168.56.1/24` UR12e RTDE NIC, and enables `laserbot-hmi.service` on boot.
+
+

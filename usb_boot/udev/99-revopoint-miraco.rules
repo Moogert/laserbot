@@ -1,0 +1,8 @@
+# Revopoint MIRACO / INSPIRE Headless UVC Mode 6 USB Permissions (Zero-Sudo Field-Tech Rule)
+# Grants video + plugdev access to Rockchip UVC Composite Device (VID 0x2207, PID 0x0005 / 0x0019)
+# and disables Linux USB autosuspend so the 850nm VCSEL projector never drops link mid-shift.
+SUBSYSTEM=="usb", ATTR{idVendor}=="2207", MODE="0666", GROUP="plugdev", ATTR{power/control}="on"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="2207", MODE="0666", GROUP="video"
+# Isolated FTDI / CP210x USB-to-RS485 adapter for RelFar CN4 wired preset/telemetry
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", MODE="0666", GROUP="dialout", SYMLINK+="ttyRelFar485"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", MODE="0666", GROUP="dialout", SYMLINK+="ttyRelFar485"

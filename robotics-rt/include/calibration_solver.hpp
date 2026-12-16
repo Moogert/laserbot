@@ -409,17 +409,19 @@ struct CodedRingObservation {
     uint16_t canonicalCode12 = 0;
 };
 
+// Near-Mode UVC Mode 6 factory intrinsics (2000x1500 RGB or auto-scaled 800x600 Left-IR)
+struct CodedBoardCameraIntrinsics {
+    int width  = 2000;
+    int height = 1500;
+    double fx  = 1147.035;
+    double fy  = 1147.035;
+    double cx  = 1000.0;
+    double cy  = 750.0;
+};
+
 class RevopointCodedBoardCalibrator {
 public:
-    // Near-Mode UVC Mode 6 factory intrinsics (2000x1500 RGB or auto-scaled 800x600 Left-IR)
-    struct CameraIntrinsics {
-        int width  = 2000;
-        int height = 1500;
-        double fx  = 1147.035;
-        double fy  = 1147.035;
-        double cx  = 1000.0;
-        double cy  = 750.0;
-    };
+    using CameraIntrinsics = CodedBoardCameraIntrinsics;
 
     // Detect 24 coded binary-arc ring targets (ignoring plain interstitial dots), extract sub-pixel centers,
     // and lift (u, v) onto local least-squares Z-depth plane in MIRACO optical frame

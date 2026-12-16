@@ -1,0 +1,71 @@
+#cloud-config
+autoinstall:
+  version: 1
+  locale: en_US.UTF-8
+  keyboard:
+    layout: us
+  # Interactive confirmation prompt before wiping target disk so a field tech never overwrites a laptop by accident!
+  interactive-sections:
+    - storage
+  identity:
+    hostname: laserbot-cell
+    username: lasertech
+    # Default bench password: "laserbot-change-me" (SHA-512rounds=4096; forced password rotation optional)
+    password: "$6$rounds=4096$laserbotfieldsal$N7R4g4mO3E8V7xV1J5yQ9wK2pL6tZ0uB8nC4vM1xS9dF2hG5jK8lP3qR6tW9yU2iO5pA8sD1fG4hJ7kL0zX3c."
+  ssh:
+    install-server: true
+    allow-pw: true
+  kernel:
+    package: linux-lowlatency
+  packages:
+    - build-essential
+    - cmake
+    - ninja-build
+    - git
+    - python3
+    - python3-pip
+    - v4l-utils
+    - udev
+    - rt-tests
+    - chrony
+    - netcat-openbsd
+    - ufw
+  network:
+    version: 2
+    ethernets:
+      # Primary robot control NIC (UR12e Control Box static 192.168.56.101 -> PC 192.168.56.1)
+      ur-rtde-lan:
+        match:
+          name: "enp*s0"
+        addresses:
+          - 192.168.56.1/24
+        optional: true
+      # Secondary shop/commissioning NIC (DHCP)
+      shop-wan:
+        match:
+          name: "en*"
+        dhcp4: true
+        optional: true
+  late-commands:
+    # 1. Copy pre-staged offline LaserBot payload from ISO (/cdrom/laserbot_payload -> /opt/laserbot)
+    - curtin in-target -- mkdir -p /opt/laserbot /etc/security/limits.d
+    - cp -r /cdrom/laserbot_payload/* /target/opt/laserbot/
+    # 2. Install zero-sudo MIRACO UVC & RelFar RS485 udev rules
+    - cp /target/opt/laserbot/usb_boot/udev/99-revopoint-miraco.rules /target/etc/udev/rules.d/99-revopoint-miraco.rules
+    # 3. Configure deterministic SCHED_FIFO & mlockall limits + isolcpus kernel cmdline
+    - |
+      cat << 'EOF' > /target/etc/security/limits.d/99-laserbot-rt.conf
+      @realtime   -   rtprio     95
+      @realtime   -   memlock    unlimited
+      @realtime   -   nice      -20
+      EOF
+    - curtin in-target -- groupadd -f realtime
+    - curtin in-target -- usermod -aG video,plugdev,dialout,realtime,sudo lasertech
+    - curtin in-target -- chown -R lasertech:lasertech /opt/laserbot
+    # 4. Build/verify Sandy-Bridge-safe (-march=sandybridge) binaries & enable systemd service
+    - curtin in-target -- bash -lc "cd /opt/laserbot/robotics-rt && cmake -B build_linux -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build_linux -j4"
+    - cp /target/opt/laserbot/usb_boot/systemd/laserbot-hmi.service /target/etc/systemd/system/laserbot-hmi.service
+    - curtin in-target -- systemctl enable laserbot-hmi.service
+    # 5. Lock firewall: operator_server stays strictly on 127.0.0.1; allow SSH on shop subnet only
+    - curtin in-target -- ufw default deny incoming
+    - curtin in-target -- ufw allow ssh

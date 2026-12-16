@@ -1,0 +1,75 @@
+{
+  "passed": 4,
+  "total": 4,
+  "runs": {
+    "02_stepped_bracket_live": {
+      "rt_packets": 1160,
+      "saw_playing": true,
+      "do0_laser_frames": 377,
+      "do1_visor_open_frames": 0,
+      "do2_red_guide_frames": 0,
+      "stationary_laser_frames": 0,
+      "protective_stop_frames": 0,
+      "final_do0_on": false,
+      "max_abs_j1_deg": 81.33,
+      "j5_range_deg": [
+        62.26,
+        134.35
+      ],
+      "max_abs_j6_deg": 77.84,
+      "min_cruise_speed_mms": 118.9
+    },
+    "02_stepped_bracket_dryrun": {
+      "rt_packets": 1187,
+      "saw_playing": true,
+      "do0_laser_frames": 0,
+      "do1_visor_open_frames": 0,
+      "do2_red_guide_frames": 1183,
+      "stationary_laser_frames": 0,
+      "protective_stop_frames": 0,
+      "final_do0_on": false,
+      "max_abs_j1_deg": 81.33,
+      "j5_range_deg": [
+        62.26,
+        134.35
+      ],
+      "max_abs_j6_deg": 77.84,
+      "min_cruise_speed_mms": 0.0
+    },
+    "08_multisided_housing_live": {
+      "rt_packets": 3417,
+      "saw_playing": true,
+      "do0_laser_frames": 1374,
+      "do1_visor_open_frames": 0,
+      "do2_red_guide_frames": 0,
+      "stationary_laser_frames": 0,
+      "protective_stop_frames": 0,
+      "final_do0_on": false,
+      "max_abs_j1_deg": 136.19,
+      "j5_range_deg": [
+        -136.2,
+        90.0
+      ],
+      "max_abs_j6_deg": 125.0,
+      "min_cruise_speed_mms": 69.7
+    },
+    "mid_pass_visor_fault_injection": {
+      "rt_packets": 589,
+      "saw_playing": true,
+      "do0_laser_frames": 51,
+      "do1_visor_open_frames": 0,
+      "do2_red_guide_frames": 0,
+      "stationary_laser_frames": 0,
+      "protective_stop_frames": 0,
+      "final_do0_on": false,
+      "max_abs_j1_deg": 136.19,
+      "j5_range_deg": [
+        -136.2,
+        90.0
+      ],
+      "max_abs_j6_deg": 124.99,
+      "min_cruise_speed_mms": 118.9,
+      "halted_by_fault": true
+    }
+  }
+}
