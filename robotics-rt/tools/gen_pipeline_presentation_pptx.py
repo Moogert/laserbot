@@ -338,11 +338,11 @@ def build_deck(out_path: str, screenshot_path: str) -> None:
         "Note carefully: normal vectors only rotate (no translation!), because shifting a part doesn't tilt its surface:"
     ], ACCENT_BLUE, "P_base = T_base_flange(q) * T_flange_scanner * P_scanner\nn_base = R_base_flange(q) * R_flange_scanner * n_scanner")
 
-    add_card(s5, 6.85, 3.25, 5.9, 3.55, "How We Calibrate T_flange_scanner (Kabsch SVD)", [
+    add_card(s5, 6.85, 3.25, 5.9, 3.55, "24-Coded-Ring Board & Reference-Free AX = XB", [
         "Why calibrate? A 0.2° bracket tilt error over an 800 mm laser standoff misses the rust spot by 2.8 mm!",
-        "Move the robot wrist to 8 varied angles around a fixed 4-boss plate on the table.",
-        "Solve for X = T_flange_scanner that minimizes || T_bf,k * X * p_scan,k - p_base ||^2 via 3×3 Singular Value Decomposition (SVD = U Σ V^T → R = V U^T): recovers accuracy to 0.081 mm!"
-    ], ACCENT_PURP, "Code: include/calibration_solver.hpp")
+        "Revopoint 4×6 Near-Mode Board (24 unique 12-bit binary-arc rings at 220–280 mm) gives zero 180° flip ambiguity even under partial FOV clipping.",
+        "Park–Martin SO(3) Lie-algebra + Horn quaternion SVD solves A_ij * X = X * B_ij to 0.007 mm / 0.002° with ZERO table ruler measurements, plus 650 nm red-pointer 4-corner TCP lock!"
+    ], ACCENT_PURP, "Code: RevopointCodedBoardCalibrator in calibration_solver.hpp")
     add_footer(s5, 5)
     set_notes(s5, "Walk left-to-right across the 4 boxes. Students sometimes forget why normals multiply by R instead of T: point out homogeneous 4th coordinate 1 for points vs 0 for vectors!")
 
@@ -467,13 +467,10 @@ def build_deck(out_path: str, screenshot_path: str) -> None:
         "Finds the single globally smoothest joint sequence in 0.08 ms (max step = 6.8° across 45° bevels!)."
     ], ACCENT_GRN, "Cost(a → b) = Σ w_j * wrapPi(q_{k,b}[j] - q_{k-1,a}[j])^2\n  (Wrist/Umbilical weights w_4..w_6 = 1.8× .. 2.6×)")
 
-    add_card(s11, 6.85, 1.65, 5.9, 5.1, "5-Capsule Collision Gate & Constant-Velocity Ramps", [
-        "Collision Gate: Wrap arm links, MIRACO scanner, and 180 mm rear fiber boot in 3D line-swept spheres (capsules). Reject if any capsule comes within 15 mm of the table or part, or if part walls occlude the laser cone!",
-        "Burn-Free Motion Phases:",
-        "  1. AIR_RAPID (+45 mm normal lift, Laser OFF)",
-        "  2. LEAD_IN (-15 mm tangent accel ramp, Laser OFF)",
-        "  3. LASER_CRUISE (Constant speed, CN6.2 Laser ON!)",
-        "  4. LEAD_OUT (+15 mm decel ramp, Laser OFF first!)"
+    add_card(s11, 6.85, 1.65, 5.9, 5.1, "Bolted EoAT CAD, Dresspack Sim & Capsule Gate", [
+        "29-Body 6061-T6 EoAT (2.40 kg) + 360 mm Forearm Spring Retractor Sim (4,899 poses): keeps QBH fiber R_min = 193.9 mm >= 150 mm via enforced J1 <= ±165°, J5 in [11.5°..137.5°], J6 <= ±135°!",
+        "5-Capsule Collision Gate: Rejects <15 mm table/part clearance or converging F800mm beam occlusion.",
+        "Burn-Free Motion Phases: AIR_RAPID (+45 mm, OFF) → LEAD_IN (-15 mm, OFF) → LASER_CRUISE (ON!) → LEAD_OUT (+15 mm, OFF)."
     ], ACCENT_RED, "Thin 0.8mm Car Sheet Recipe: Stride-3 Skip-Pass (0,3,6,1,4...)")
     add_footer(s11, 11)
     set_notes(s11, "Explain lead-in/lead-out intuitively: just like spray-painting a car door, you start moving your hand BEFORE pulling the trigger and release the trigger BEFORE stopping your hand!")
@@ -487,12 +484,12 @@ def build_deck(out_path: str, screenshot_path: str) -> None:
     add_card(s12, 0.55, 1.65, 6.2, 5.1, "Where Each Concept Lives in Moogert/laserbot", [
         "Pinhole Z16 + 850nm IR UVC: scanner-bench/miraco_uvc_capture.cpp",
         "4×4 SE(3), Axis-Angle & PLY: robotics-rt/include/math3d.hpp",
-        "8-Pose Kabsch SVD Calib: robotics-rt/include/calibration_solver.hpp",
+        "24-Ring Coded Board & AX=XB: robotics-rt/include/calibration_solver.hpp",
         "3D Surfels, Buffer & PCA: robotics-rt/include/segmentation_and_planner.hpp",
         "Solar Glare & ZNCC Stereo: robotics-rt/include/rgb_depth_fallback.hpp",
-        "8-Branch UR & Jacobian IK: robotics-rt/include/ur12_kinematics_collision.hpp",
-        "Viterbi DP & URScript Export: robotics-rt/include/trajectory_physics_and_exporter.hpp"
-    ], ACCENT_BLUE, "Automated Verification: 47 / 47 C++20 Assertions Passing")
+        "8-Branch UR & Dresspack IK: robotics-rt/include/ur12_kinematics_collision.hpp",
+        "Fusion 360 EoAT & Cable Sim: docs/cad/ + tools/sim_cable_dresspack_limits.py"
+    ], ACCENT_BLUE, "Automated Verification: 50 / 50 C++20 Assertions Passing")
 
     add_card(s12, 7.00, 1.65, 5.75, 5.1, "Try It Yourself in the `MODULES` Switchboard!", [
         "Click [Bare Minimal] → Strips everything down to raw points + constant-speed raster + greedy IK.",

@@ -342,17 +342,26 @@
     <!-- TAB 2: CALIB -->
     <div id="tab-calib" class="tab-body">
       <div class="sec">
-        <div class="sec-hdr"><span class="sec-title">EYE-IN-HAND (T_flange_scanner)</span></div>
+        <div class="sec-hdr">
+          <span class="sec-title">EYE-IN-HAND (AX=XB)</span>
+          <button id="btn-cal-mode" class="mini-tog on" onclick="toggleCalibMode()" title="Switch between Revopoint 4x6 Coded Board (AX=XB) and 4-Boss Plate">24-Ring Board</button>
+        </div>
+        <div id="cal-lock-badge" class="smart-note">Codebook: 24/24 · Pitch: 30.0mm</div>
         <div class="kpis">
-          <div class="kpi"><div class="k">Poses</div><div class="v" id="cal-poses">0 / 8</div></div>
+          <div class="kpi"><div class="k">Poses / Rings</div><div class="v" id="cal-poses">0/8 · --</div></div>
           <div class="kpi"><div class="k">RMS Fit</div><div class="v" id="cal-rms">--</div></div>
-          <div class="kpi"><div class="k">dXYZ (mm)</div><div class="v" id="cal-xyz" style="font-size:11px;">--</div></div>
-          <div class="kpi"><div class="k">GT Err</div><div class="v" id="cal-gt" style="font-size:11px;">--</div></div>
+          <div class="kpi"><div class="k">Scanner XYZ</div><div class="v" id="cal-xyz" style="font-size:10.5px;">--</div></div>
+          <div class="kpi"><div class="k">AX=XB Err</div><div class="v" id="cal-gt" style="font-size:10.5px;">--</div></div>
         </div>
         <div class="btns">
-          <button class="btn" onclick="calibStep()">+ Capture Pose</button>
-          <button class="btn" onclick="calibAuto()">8-Pose Auto</button>
+          <button class="btn" id="btn-cal-lock" onclick="calibAutoLock()" title="Auto-discover &amp; lock 24 coded rings + pitch from live UVC frame">Auto-Lock 24 Rings</button>
+          <button class="btn" onclick="calibAuto()">8-Pose AX=XB</button>
         </div>
+        <div class="btns">
+          <button class="btn" onclick="calibStep()">+ Pose</button>
+          <button class="btn" onclick="calibTouchOff()" title="0.800m 650nm Red-Pointer 4-Corner TCP (CN6.2 2000W OFF)">650nm 4-Corner TCP</button>
+        </div>
+        <div id="cal-tcp-note" class="smart-note" style="margin-top:5px;margin-bottom:0;color:#ffa8e2;border-color:#4b2342;">Laser Focal TCP: [0.0, 75.0, 910.0] mm</div>
         <div class="btns">
           <button class="btn ok" id="btn-cal-save" onclick="calibCommit()" style="padding:7px;font-size:11.5px;" disabled>Save to Config</button>
           <button class="btn" onclick="calibReset()">Reset</button>
@@ -1356,12 +1365,30 @@ async function sendDecline() { updateUiStatus(await (await api('/api/decline', {
 async function sendStop()    { updateUiStatus(await (await api('/api/stop',    { method: 'POST', body: '{}' })).json()); }
 async function setShutter(action) { updateUiStatus(await (await api('/api/shutter', { method: 'POST', body: JSON.stringify({action}) })).json()); }
 
+let calibCodedMode = true;
 function renderCalibOverlay(cal) {
-  document.getElementById('cal-poses').textContent = `${cal.captured_poses} / 8`;
+  calibCodedMode = (cal.coded_board_mode !== false);
+  const bm = document.getElementById('btn-cal-mode');
+  bm.textContent = calibCodedMode ? '24-Ring Board' : '4-Boss Legacy';
+  bm.classList.toggle('on', calibCodedMode);
+
+  document.getElementById('cal-lock-badge').textContent = calibCodedMode
+    ? `${cal.lock_source || 'CONFIG_24RING'} · ${cal.locked_rings || 24}/24 · ${(cal.board_pitch_mm || 30).toFixed(1)}mm`
+    : 'Legacy 4-Boss Known-Table Plate';
+
+  const ringStr = calibCodedMode ? (cal.last_pose_rings ? `${cal.last_pose_rings}/24` : '24r') : '4b';
+  document.getElementById('cal-poses').textContent = `${cal.captured_poses}/8 · ${ringStr}`;
   document.getElementById('cal-rms').textContent   = cal.solved ? `${cal.rms_residual_mm.toFixed(3)} mm` : '--';
   document.getElementById('cal-xyz').textContent   = cal.solved ? cal.est_xyz_mm.map(v => v.toFixed(1)).join(', ') : '--';
-  document.getElementById('cal-gt').textContent    = cal.solved ? `${cal.gt_trans_err_mm.toFixed(2)}mm / ${cal.gt_rot_err_deg.toFixed(2)}°` : '--';
-  document.getElementById('btn-cal-save').disabled = !cal.solved;
+  document.getElementById('cal-gt').textContent    = cal.solved ? `${cal.gt_trans_err_mm.toFixed(3)}mm / ${cal.gt_rot_err_deg.toFixed(3)}°` : '--';
+
+  const tcpEl = document.getElementById('cal-tcp-note');
+  if (cal.laser_tcp_solved && cal.laser_focal_mm) {
+    tcpEl.textContent = `650nm TCP: [${cal.laser_focal_mm.map(v => v.toFixed(1)).join(', ')}]mm (RMS ${cal.laser_touch_rms_mm.toFixed(3)}mm)`;
+  } else {
+    tcpEl.textContent = 'Laser Focal TCP: [0.0, 75.0, 910.0] mm (F800mm)';
+  }
+  document.getElementById('btn-cal-save').disabled = !(cal.solved || cal.laser_tcp_solved);
 
   const p = [], c = [];
   for (const f of (cal.frustums || [])) {
@@ -1370,15 +1397,39 @@ function renderCalibOverlay(cal) {
       p.push(...f.origin, ...b); c.push(0.25, 0.45, 0.75, 0.25, 0.9, 0.45);
     }
   }
+  for (const r of (cal.pointer_rays || [])) {
+    p.push(...r.noz, ...r.hit); c.push(1.0, 0.18, 0.35, 1.0, 0.35, 0.88);
+  }
   uploadUnlit(calibBuf, p, c);
 }
 async function refreshCalibStatus() { renderCalibOverlay(await (await api('/api/calib/status')).json()); }
+async function toggleCalibMode() {
+  const cal = await (await api('/api/calib/mode', { method: 'POST', body: JSON.stringify({ coded_board_mode: !calibCodedMode }) })).json();
+  renderCalibOverlay(cal);
+}
+async function calibAutoLock() {
+  const btn = document.getElementById('btn-cal-lock');
+  btn.disabled = true; btn.textContent = 'Locking...';
+  try {
+    const cal = await (await api('/api/calib/autolock_board', { method: 'POST', body: '{}' })).json();
+    document.getElementById('color-mode').value = 'rgb';
+    await syncAll(); pathBuf.count = 0; renderCalibOverlay(cal);
+  } finally {
+    btn.disabled = false; btn.textContent = 'Auto-Lock 24 Rings';
+  }
+}
+async function calibTouchOff() {
+  const cal = await (await api('/api/calib/touchoff_laser', { method: 'POST', body: '{}' })).json();
+  renderCalibOverlay(cal);
+}
 async function calibStep() {
   const cal = await (await api('/api/calib/capture_step', { method: 'POST', body: '{}' })).json();
+  document.getElementById('color-mode').value = 'rgb';
   await syncAll(); pathBuf.count = 0; renderCalibOverlay(cal);
 }
 async function calibAuto() {
   const cal = await (await api('/api/calib/run_auto', { method: 'POST', body: '{}' })).json();
+  document.getElementById('color-mode').value = 'rgb';
   await syncAll(); pathBuf.count = 0; renderCalibOverlay(cal);
 }
 async function calibReset() { renderCalibOverlay(await (await api('/api/calib/reset', { method: 'POST', body: '{}' })).json()); }

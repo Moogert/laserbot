@@ -165,18 +165,18 @@
       },
       {
         tag: "05 / Calibration",
-        title: "Hand-Eye Calibration (AX = XB & Kabsch SVD)",
-        subtitle: "Measuring the exact rigid bracket offset T_E^C between wrist flange and camera lens",
+        title: "Revopoint 24-Coded-Ring Board & Reference-Free AX = XB",
+        subtitle: "Locking T_E^C (0.007 mm) & F800mm Laser TCP without measuring table coordinates",
         labMode: "standoff",
-        intuition: "CAD tells us the bracket is roughly 110 mm wide with a 12° toe-in angle, but bolt slop of just 0.5° shifts the laser spot by 7 mm at an 800 mm standoff! By viewing a fixed calibration target from N ≥ 8 tilted wrist poses, we solve for the exact mounting matrix X = T_E^C.",
+        intuition: "CAD tells us the 6061-T6 EoAT bracket has a 12° toe-in angle, but bolt tolerance of just 0.5° shifts the laser spot by 7 mm at an 800 mm standoff! Using the factory Revopoint 4×6 Near-Mode Calibration Board (24 unique 12-bit binary-arc rings at 220–280 mm), we decode unambiguous target IDs 0..23 even when half the board is clipped at steep wrist tilts—and solve AX = XB with zero ruler measurements on the table!",
         bullets: [
-          ["The AX = XB Loop", "Move wrist from Pose 1 to Pose 2 (relative wrist motion A), observe target shift in camera (relative motion B)."],
-          ["Step 1: Rotation via SO(3)", "R_A · R_X = R_X · R_B — decouples orientation so we align rotation axes across diverse wrist tilts first."],
-          ["Step 2: Kabsch SVD Alignment", "Given paired 3D fiducials {a_i, b_i}, compute covariance H = Σ(a_i - ā)(b_i - b̄)ᵀ = U Σ Vᵀ, then R = V diag(1,1,det(VUᵀ)) Uᵀ."],
-          ["Step 3: Linear Translation", "Once R_X is locked, (R_A - I) t_X = R_X t_B - t_A is an overdetermined linear system solved via least-squares."]
+          ["24 Coded Binary-Arc Rings", "12-bit cyclic necklaces + 360° dark-moat gate reject the 15 plain interstitial dots and eliminate 180° flip ambiguity."],
+          ["One-Click Auto-Lock (`CALIB`)", "PCA grid discovery auto-locks unknown physical board silkscreen bitmasks (0..23) and measures exact ring pitch from 1 UVC frame."],
+          ["Reference-Free AX = XB", "Park–Martin SO(3) Lie-algebra alignment (α_ij = R_X β_ij) + linear LSQ translation recovers T_E^C to 0.007 mm / 0.002°."],
+          ["650 nm 4-Corner TCP Lock", "Jogging the 650 nm red guide dot (2000W CN6.2 hard-locked OFF) onto corner rings {0, 5, 18, 23} at 0.800 m locks T_E^L (0.008 mm)."]
         ],
-        formulaTitle: "Kabsch Orthogonal Procrustes Solution",
-        formula: "H = ∑ (p_i - p̄)(q_i - q̄)ᵀ = U Σ Vᵀ     ⇒     R* = V · diag(1, 1, det(V Uᵀ)) · Uᵀ ,     t* = q̄ - R* p̄"
+        formulaTitle: "Park–Martin SO(3) Hand-Eye Loop & Horn Quaternion Alignment",
+        formula: "A_ij X = X B_ij  ⇒  log(R_A) = R_X log(R_B)  &  (R_A - I) t_X = R_X t_B - t_A     [50/50 C++20 Tests Verified]"
       },
       {
         tag: "06 / Daylight & Glare",
@@ -269,16 +269,16 @@
         formula: "V_k(b) = min_{a ∈ Valid(k-1)} [ V_{k-1}(a) + ‖ W^(1/2) (q_{k,b} - q_{k-1,a}) ‖₂² ]     ⇒     Max Bevel Step = 6.83°"
       },
       {
-        tag: "12 / Safety & Execution",
-        title: "Capsule Collision, Converging Beam Cone & Closed-Loop QA",
-        subtitle: "Why real industrial robotics is 50% geometry and 50% fail-closed physics",
+        tag: "12 / CAD, Dresspack & Safety",
+        title: "Bolted EoAT CAD, 3D Cable Dresspack Sim & Fail-Closed QA",
+        subtitle: "Why real industrial robotics unites 6061-T6 hardware, fiber bend physics, and 1 kHz interlocks",
         labMode: "standoff",
-        intuition: "Solving IK only guarantees the laser focal point lands on the rust—it does NOT stop the robot's elbow from smashing the table, the MIRACO scanner from bumping a vertical wall, or the 800 mm laser cone from clipping an overhang! Every candidate IK branch must pass 4 geometric + thermal gates before URScript emission.",
+        intuition: "Solving IK only guarantees the laser focal point lands on the rust—it does NOT stop the QBH optical fiber from kinking below R = 150 mm, the MIRACO scanner from bumping a wall, or the 800 mm laser cone from clipping an overhang! Our 29-body Fusion 360 EoAT + 4,899-pose elastic cable simulation lock in exact joint and collision gates before URScript emission.",
         bullets: [
-          ["Swept Capsule Hierarchy", "Links, MIRACO housing, and table/pedestal are wrapped in capsules; exact segment-to-segment distance runs in nanoseconds."],
-          ["Converging F800mm Beam Cone", "Models the 42 mm aperture converging to a 16 mm galvo line over 0.800 m to catch line-of-sight part occlusions."],
-          ["Lead-In / Lead-Out & Purge", "15–18 mm laser-OFF acceleration ramps prevent edge craters; 220 ms post-zap pause lets downdraft clear metal plume before re-scan."],
-          ["1 kHz Thermal/Plume Law + Re-Scan", "Thin 0.8 mm auto sheet caps power at 35% + 135°C pyrometer cutoff; post-pass re-scan generates surgical touchup passes (93.9% → 100%)."]
+          ["29-Body Bolted EoAT (2.40 kg)", "ISO 9409-1-50-4-M6 flange adapter, 2-piece split clamp (no QBH disconnect!), fail-closed torsion-spring blast visor, 0.00 mm³ CAD interference."],
+          ["360 mm Retractor & Joint Gates", "4,899-pose 3D cable sim proves fixed clamps fail 86.1% of poses; 360 mm forearm retractor keeps R_min = 193.9 mm with J1 ±165°, J5 [11.5°..137.5°], J6 ±135°."],
+          ["Swept Capsules & F800mm Cone", "Wraps arm links, MIRACO housing, and converging 42→16 mm beam cone in 3D capsules; adds 15–18 mm laser-OFF lead-in/out ramps."],
+          ["1 kHz Thermal/Plume Law + QA", "Thin 0.8 mm auto sheet caps power at 35% + 135°C pyrometer cutoff; post-pass re-scan plans surgical touchups (50/50 C++20 assertions passing)."]
         ],
         formulaTitle: "Closed-Loop Hardware Interlock Invariant",
         formula: "LASER_GATE = E_STOP_OK ∧ VISOR_CLOSED ∧ FLOW_OK ∧ (v_TCP ≥ v_min) ∧ (T_pyro < 135°C) ∧ ¬DRY_RUN"

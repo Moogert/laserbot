@@ -97,6 +97,13 @@ struct CellConfig {
     std::array<double, 6> flangeToScannerUr         = { 0.065, -0.085, 0.042, 0.1396, -0.2182, 0.0524 };
     std::array<double, 6> flangeToScannerTurret90Ur = { 0.085, -0.065, 0.055, 0.0000,  1.5708, 0.0000 };
     std::array<double, 6> flangeToLaserUr           = { 0.000,  0.075, 0.110, 0.0,     0.0,    0.0    };
+    double codedBoardPitchM = 0.0300;
+    std::array<uint16_t, 24> codedBoardCodebook12{{
+        0x017, 0x01B, 0x01D, 0x027, 0x02B, 0x02D,
+        0x033, 0x035, 0x039, 0x047, 0x04B, 0x04D,
+        0x053, 0x055, 0x059, 0x05F, 0x063, 0x065,
+        0x069, 0x06F, 0x071, 0x077, 0x07B, 0x07D
+    }};
     std::map<std::string, RobotProfile> robots;
 
     Mat4 T_flange_scanner() const {
@@ -205,6 +212,13 @@ struct CellConfig {
         readNum(txt, "max_scan_speed_mms", cfg.laser.maxScanSpeedMms);
         readArr(txt, "T_flange_scanner_ur_pose", cfg.flangeToScannerUr.data(), 6);
         readArr(txt, "T_flange_laser_ur_pose", cfg.flangeToLaserUr.data(), 6);
+        readNum(txt, "coded_board_pitch_m", cfg.codedBoardPitchM);
+        {
+            double cbTmp[24]{};
+            for (size_t i = 0; i < 24; ++i) cbTmp[i] = double(cfg.codedBoardCodebook12[i]);
+            readArr(txt, "coded_board_codebook_12", cbTmp, 24);
+            for (size_t i = 0; i < 24; ++i) cfg.codedBoardCodebook12[i] = uint16_t(int(std::round(cbTmp[i])) & 0x0FFF);
+        }
 
         // Parse any robot blocks inside "robot_profiles"
         size_t rpPos = txt.find("\"robot_profiles\"");
@@ -281,7 +295,11 @@ struct CellConfig {
            << "  },\n"
            << "  \"calibrated_transforms\": {\n"
            << "    \"T_flange_scanner_ur_pose\": "; writeArr(flangeToScannerUr.data(), 6); os << ",\n"
-           << "    \"T_flange_laser_ur_pose\": "; writeArr(flangeToLaserUr.data(), 6); os << "\n"
+           << "    \"T_flange_laser_ur_pose\": "; writeArr(flangeToLaserUr.data(), 6); os << ",\n"
+           << "    \"coded_board_pitch_m\": " << std::fixed << std::setprecision(5) << codedBoardPitchM << ",\n"
+           << "    \"coded_board_codebook_12\": [";
+        for (size_t i = 0; i < 24; ++i) { if (i) os << ", "; os << codedBoardCodebook12[i]; }
+        os << "]\n"
            << "  },\n"
            << "  \"robot_profiles\": {\n";
         size_t idx = 0;
@@ -297,6 +315,7 @@ struct CellConfig {
                << "      \"link_radii_m\": "; writeArr(r.linkRadii.data(), 6); os << ",\n"
                << "      \"wrist_q5_min_max_rad\": [" << r.wristQ5Min << ", " << r.wristQ5Max << "],\n"
                << "      \"wrist_q6_max_abs_rad\": " << r.wristQ6MaxAbs << ",\n"
+               << "      \"base_q1_max_abs_rad\": " << r.baseQ1MaxAbs << ",\n"
                << "      \"theme_rgb\": "; writeArr(r.themeRgb.data(), 3); os << "\n"
                << "    }" << (++idx < robots.size() ? "," : "") << "\n";
         }

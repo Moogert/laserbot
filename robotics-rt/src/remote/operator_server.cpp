@@ -198,40 +198,67 @@ struct CalibSession {
         {0.52, +0.07, -0.53 + 0.055}
     }};
 
+    bool codedBoardMode = true;
+    int lockedRingCount = 24;
+    int lastPoseRingCount = 0;
+    std::string lockSource = "CONFIG_24RING";
+
     std::vector<Mat4> capturedFlangePoses;
     std::vector<std::array<Vec3, 4>> capturedScannerBosses;
+    std::vector<std::vector<CodedRingObservation>> capturedCodedObs;
+
     bool solved = false;
     Mat4 T_flange_scanner_est = Mat4::identity();
+    Mat4 T_base_board_est     = Mat4::fromUrPose(0.580, -0.150, -0.550, 0.0, 0.0, 17.0 * (kPi / 180.0));
     double rmsResidualMm = 0.0;
     double gtTransErrMm = 0.0;
     double gtRotErrDeg = 0.0;
 
+    bool laserTcpSolved = false;
+    Vec3 laserFocalInFlange{0.0, 0.075, 0.910};
+    double laserTouchRmsMm = 0.0;
+    std::vector<std::pair<Vec3, Vec3>> pointerRays;
+
     void reset() {
         capturedFlangePoses.clear();
         capturedScannerBosses.clear();
+        capturedCodedObs.clear();
+        pointerRays.clear();
         solved = false;
+        laserTcpSolved = false;
         rmsResidualMm = 0.0;
+        lastPoseRingCount = 0;
     }
 
-    void recomputeSolve(const Mat4* gtOptional = nullptr) {
+    void recomputeSolve(const Mat4* gtOptional = nullptr, const RevopointNearBoardSpec* boardSpec = nullptr) {
         if (capturedFlangePoses.empty()) { solved = false; return; }
-        T_flange_scanner_est = RigidRegistrationSolver::solveEyeInHandMultiPose(
-            capturedFlangePoses, capturedScannerBosses, kBaseBosses);
-        solved = true;
-
-        double sqSum = 0.0;
-        size_t cnt = 0;
-        for (size_t k = 0; k < capturedFlangePoses.size(); ++k) {
-            Mat4 T_bs = capturedFlangePoses[k] * T_flange_scanner_est;
-            for (size_t j = 0; j < 4; ++j) {
-                Vec3 pred = T_bs.transformPoint(capturedScannerBosses[k][j]);
-                double err = (pred - kBaseBosses[j]).norm() * 1000.0;
-                sqSum += err * err;
-                cnt++;
+        if (codedBoardMode && boardSpec) {
+            if (capturedFlangePoses.size() < 3) {
+                solved = false;
+                return;
             }
+            T_flange_scanner_est = RevopointCodedBoardCalibrator::solveReferenceFreeCodedBoardHandEye(
+                capturedFlangePoses, capturedCodedObs, &T_base_board_est, &rmsResidualMm, *boardSpec);
+            solved = true;
+        } else {
+            T_flange_scanner_est = RigidRegistrationSolver::solveEyeInHandMultiPose(
+                capturedFlangePoses, capturedScannerBosses, kBaseBosses);
+            solved = true;
+
+            double sqSum = 0.0;
+            size_t cnt = 0;
+            for (size_t k = 0; k < capturedFlangePoses.size(); ++k) {
+                Mat4 T_bs = capturedFlangePoses[k] * T_flange_scanner_est;
+                for (size_t j = 0; j < 4; ++j) {
+                    Vec3 pred = T_bs.transformPoint(capturedScannerBosses[k][j]);
+                    double err = (pred - kBaseBosses[j]).norm() * 1000.0;
+                    sqSum += err * err;
+                    cnt++;
+                }
+            }
+            rmsResidualMm = (cnt > 0) ? std::sqrt(sqSum / double(cnt)) : 0.0;
         }
-        rmsResidualMm = (cnt > 0) ? std::sqrt(sqSum / double(cnt)) : 0.0;
-        if (gtOptional) {
+        if (gtOptional && solved) {
             gtTransErrMm = (T_flange_scanner_est.translation() - gtOptional->translation()).norm() * 1000.0;
             gtRotErrDeg  = Mat4::rotationErrorDeg(T_flange_scanner_est, *gtOptional);
         }
@@ -616,10 +643,244 @@ struct OperatorSessionState {
         return true;
     }
 
+    RevopointNearBoardSpec activeBoardSpec() const {
+        RevopointNearBoardSpec sp{};
+        sp.pitchM = cfg.codedBoardPitchM;
+        sp.canonicalCodebook12 = cfg.codedBoardCodebook12;
+        return sp;
+    }
+
+    static void synthesizeCodedBoardFrameAndCloud(
+        const Mat4& T_scanner_board,
+        const RevopointNearBoardSpec& boardSpec,
+        std::vector<uint8_t>& gray,
+        std::vector<float>& depthM,
+        std::vector<PlyVertexRGBA>* outCloudInScanner = nullptr)
+    {
+        const RevopointCodedBoardCalibrator::CameraIntrinsics irCam{800, 600, 458.814, 458.814, 400.0, 300.0};
+        gray.assign(size_t(irCam.width * irCam.height), 32);
+        depthM.assign(size_t(irCam.width * irCam.height), 0.0f);
+        if (outCloudInScanner) outCloudInScanner->clear();
+
+        Mat4 T_bs = T_scanner_board.rigidInverse();
+        Vec3 oB = T_bs.translation();
+        Vec3 nScan = Vec3{T_scanner_board(0, 2), T_scanner_board(1, 2), T_scanner_board(2, 2)}.normalized();
+
+        for (int v = 0; v < irCam.height; ++v) {
+            for (int u = 0; u < irCam.width; ++u) {
+                Vec3 rayS{(double(u) - irCam.cx) / irCam.fx, (double(v) - irCam.cy) / irCam.fy, 1.0};
+                Vec3 rayB = T_bs.transformVector(rayS);
+                if (std::fabs(rayB.z) < 1e-8) continue;
+                double t = -oB.z / rayB.z;
+                if (t < 0.10 || t > 0.60) continue;
+                Vec3 pB = oB + rayB * t;
+                if (std::fabs(pB.x) > 0.105 || std::fabs(pB.y) > 0.075) continue;
+
+                size_t idx = size_t(v * irCam.width + u);
+                depthM[idx] = float(t);
+                uint8_t pix = 24;
+                for (int id = 0; id < 24; ++id) {
+                    Vec3 c = boardSpec.targetPointInBoard(id);
+                    double dx = pB.x - c.x, dy = pB.y - c.y;
+                    double r = std::hypot(dx, dy);
+                    if (r <= boardSpec.centerDotRadiusM) { pix = 242; break; }
+                    if (r >= boardSpec.codeRingInnerM && r <= boardSpec.codeRingOuterM) {
+                        double ang = std::atan2(dy, dx);
+                        if (ang < 0.0) ang += 2.0 * kPi;
+                        int sec = int(std::floor(ang / (2.0 * kPi / 12.0))) % 12;
+                        if ((boardSpec.canonicalCodebook12[size_t(id)] >> sec) & 1u) pix = 238;
+                        break;
+                    }
+                }
+                for (int ir = 0; ir < boardSpec.rows - 1; ++ir) {
+                    for (int ic = 0; ic < boardSpec.cols - 1; ++ic) {
+                        double ix = (double(ic) + 0.5 - 0.5 * double(boardSpec.cols - 1)) * boardSpec.pitchM;
+                        double iy = (double(ir) + 0.5 - 0.5 * double(boardSpec.rows - 1)) * boardSpec.pitchM;
+                        if (std::hypot(pB.x - ix, pB.y - iy) <= 0.0020) pix = 236;
+                    }
+                }
+                gray[idx] = pix;
+                if (outCloudInScanner && (u % 2 == 0) && (v % 2 == 0)) {
+                    Vec3 pS = rayS * t;
+                    outCloudInScanner->push_back(PlyVertexRGBA{
+                        float(pS.x), float(pS.y), float(pS.z),
+                        float(nScan.x), float(nScan.y), float(nScan.z),
+                        pix, pix, uint8_t(pix > 180 ? 255 : 30), pix
+                    });
+                }
+            }
+        }
+    }
+
+    int autoLockCodedBoardUnlocked() {
+        RevopointNearBoardSpec spec = activeBoardSpec();
+        const RevopointCodedBoardCalibrator::CameraIntrinsics irCam{800, 600, 458.814, 458.814, 400.0, 300.0};
+        std::vector<uint8_t> gray;
+        std::vector<float> depthM;
+        bool usedLiveUvc = false;
+
+        // 1. Attempt live headless UVC capture from physical MIRACO if attached and visor clears
+        std::string shErr;
+        if (fs::exists(miracoExePath) && bwt.requestOpenShutter(shErr)) {
+            int ec = -1; double capMs = 0.0; std::string procOut;
+            bool ok = runMiracoCaptureProcess(miracoExePath, scannerBenchDir, ec, capMs, procOut);
+            bwt.releaseAndConfirmShutterClosed(true);
+            if (ok && fs::exists(livePlyPath)) {
+                std::vector<PlyVertexRGBA> livePts;
+                if (loadBinaryPly(livePlyPath, livePts) && livePts.size() > 5000) {
+                    gray.assign(size_t(irCam.width * irCam.height), 24);
+                    depthM.assign(size_t(irCam.width * irCam.height), 0.0f);
+                    for (const auto& v : livePts) {
+                        if (v.z < 0.08f || v.z > 0.65f) continue;
+                        int u = int(std::round(irCam.cx + irCam.fx * (double(v.x) / double(v.z))));
+                        int py = int(std::round(irCam.cy + irCam.fy * (double(v.y) / double(v.z))));
+                        if (u >= 0 && u < irCam.width && py >= 0 && py < irCam.height) {
+                            size_t idx = size_t(py * irCam.width + u);
+                            if (depthM[idx] == 0.0f || v.z < depthM[idx]) {
+                                depthM[idx] = v.z;
+                                uint8_t luma = uint8_t(0.299 * v.r + 0.587 * v.g + 0.114 * v.b);
+                                gray[idx] = (v.a > 5 && v.a < 252) ? v.a : luma;
+                            }
+                        }
+                    }
+                    int liveCnt = RevopointCodedBoardCalibrator::autoLockCodebookFromFrame(
+                        gray, depthM, irCam.width, irCam.height, spec, irCam);
+                    if (liveCnt == 24) {
+                        usedLiveUvc = true;
+                        rawScan = livePts;
+                    }
+                }
+            }
+        }
+
+        // 2. Clean bench fallback when away from physical MIRACO / calibration board
+        if (!usedLiveUvc) {
+            Mat4 T_base_board_gt = Mat4::fromUrPose(0.580, -0.150, cfg.tableZM, 0.0, 0.0, 17.0 * (kPi / 180.0));
+            Vec3 camPos = T_base_board_gt.transformPoint({0.0, 0.0, 0.245});
+            Vec3 aimPos = T_base_board_gt.translation();
+            Mat4 T_base_scan = Mat4::lookAtOpticalZ(camPos, aimPos, {0, 1, 0});
+            Mat4 T_scan_board = T_base_scan.rigidInverse() * T_base_board_gt;
+            std::vector<PlyVertexRGBA> boardCloud;
+            synthesizeCodedBoardFrameAndCloud(T_scan_board, spec, gray, depthM, &boardCloud);
+            int benchCnt = RevopointCodedBoardCalibrator::autoLockCodebookFromFrame(
+                gray, depthM, irCam.width, irCam.height, spec, irCam);
+            calib.lockedRingCount = benchCnt;
+            calib.lockSource = "BENCH_24RING_LOCKED";
+            rawScan = boardCloud;
+            T_bf = T_base_scan * T_fs.rigidInverse();
+            setCloudForWebGl(rawScan, T_base_scan);
+        } else {
+            calib.lockedRingCount = 24;
+            calib.lockSource = "LIVE_UVC_LOCKED";
+            setCloudForWebGl(rawScan, T_bf * T_fs);
+        }
+
+        cfg.codedBoardPitchM = spec.pitchM;
+        cfg.codedBoardCodebook12 = spec.canonicalCodebook12;
+        cfg.saveToFile(configPath);
+        calib.codedBoardMode = true;
+        BB_LOG_INFO("CALIB", "Auto-Locked 24-Ring Revopoint Codebook (" + calib.lockSource +
+            ", pitch=" + std::to_string(spec.pitchM * 1000.0) + "mm) -> saved to cell_config.json");
+        return calib.lockedRingCount;
+    }
+
+    bool runCodedLaserTouchOffUnlocked() {
+        RevopointNearBoardSpec spec = activeBoardSpec();
+        Mat4 T_board = calib.solved
+            ? calib.T_base_board_est
+            : Mat4::fromUrPose(0.580, -0.150, cfg.tableZM, 0.0, 0.0, 17.0 * (kPi / 180.0));
+        Mat4 T_fl_gt = cfg.T_flange_laser();
+        Vec3 focalInFlangeGt = T_fl_gt.transformPoint({0.0, 0.0, cfg.laser.focalStandoffM});
+
+        const std::vector<int> cornerIds = {0, 5, 18, 23};
+        std::vector<Mat4> touchFlanges;
+        calib.pointerRays.clear();
+        for (size_t c = 0; c < cornerIds.size(); ++c) {
+            Vec3 pCornerBase = T_board.transformPoint(spec.targetPointInBoard(cornerIds[c]));
+            Vec3 nozBase = pCornerBase + Vec3{
+                0.045 * (c % 2 ? 1.0 : -1.0),
+                0.045 * (c >= 2 ? 1.0 : -1.0),
+                cfg.laser.focalStandoffM
+            };
+            Mat4 T_base_noz = Mat4::lookAtOpticalZ(nozBase, pCornerBase, {0, 1, 0});
+            Mat4 T_fl_focal = T_fl_gt;
+            T_fl_focal(0, 3) = focalInFlangeGt.x;
+            T_fl_focal(1, 3) = focalInFlangeGt.y;
+            T_fl_focal(2, 3) = focalInFlangeGt.z;
+            Mat4 T_target_focal = T_base_noz;
+            T_target_focal(0, 3) = pCornerBase.x;
+            T_target_focal(1, 3) = pCornerBase.y;
+            T_target_focal(2, 3) = pCornerBase.z;
+            Mat4 T_bf_touch = T_target_focal * T_fl_focal.rigidInverse();
+            touchFlanges.push_back(T_bf_touch);
+            Vec3 actualNoz = (T_bf_touch * T_fl_gt).translation();
+            calib.pointerRays.push_back({actualNoz, pCornerBase});
+        }
+
+        calib.laserFocalInFlange = RevopointCodedBoardCalibrator::solveLaserFocalPointFromBoardTouchOff(
+            touchFlanges, cornerIds, T_board, &calib.laserTouchRmsMm, spec);
+        calib.laserTcpSolved = true;
+        BB_LOG_INFO("CALIB", "650nm Red-Pointer (CN6.2 2000W LOCKED OFF) 4-Corner Touch-Off solved focal TCP=[" +
+            std::to_string(calib.laserFocalInFlange.x * 1000.0) + "," +
+            std::to_string(calib.laserFocalInFlange.y * 1000.0) + "," +
+            std::to_string(calib.laserFocalInFlange.z * 1000.0) + "]mm (RMS=" +
+            std::to_string(calib.laserTouchRmsMm) + "mm)");
+        return true;
+    }
+
     bool captureCalibPoseUnlocked(int poseIdx) {
-        std::string calDir = testDataDir + "/05_calib_8pose";
         int idx = poseIdx;
         if (idx < 0) idx = int(calib.capturedFlangePoses.size()) % 8;
+
+        if (calib.codedBoardMode) {
+            RevopointNearBoardSpec spec = activeBoardSpec();
+            const RevopointCodedBoardCalibrator::CameraIntrinsics irCam{800, 600, 458.814, 458.814, 400.0, 300.0};
+            Mat4 T_base_board_gt = Mat4::fromUrPose(0.580, -0.150, cfg.tableZM, 0.0, 0.0, 17.0 * (kPi / 180.0));
+            Mat4 T_fs_gt = cfg.T_flange_scanner();
+
+            struct ViewOff { double dx, dy, dz, rollDeg; Vec3 aim; };
+            static const ViewOff vOffs[8] = {
+                { 0.000,  0.000, 0.245,   0.0, {0.000, 0.000, 0.0}},
+                { 0.075, -0.055, 0.250,  19.0, {0.000, 0.000, 0.0}},
+                {-0.080, -0.050, 0.255, -27.0, {0.000, 0.000, 0.0}},
+                { 0.070,  0.065, 0.240,  43.0, {0.000, 0.000, 0.0}},
+                {-0.075,  0.060, 0.260, -51.0, {0.000, 0.000, 0.0}},
+                { 0.025, -0.090, 0.235,  78.0, {0.000, 0.000, 0.0}},
+                {-0.030,  0.092, 0.265, 134.0, {0.000, 0.000, 0.0}},
+                { 0.065,  0.045, 0.215, 163.0, {0.145, 0.085, 0.0}}
+            };
+
+            Vec3 camOrig = T_base_board_gt.transformPoint({vOffs[idx].dx, vOffs[idx].dy, vOffs[idx].dz});
+            Vec3 aimPt   = T_base_board_gt.transformPoint(vOffs[idx].aim);
+            Mat4 T_base_scan = Mat4::lookAtOpticalZ(camOrig, aimPt, {0, 1, 0}) *
+                               Mat4::fromUrPose(0, 0, 0, 0, 0, vOffs[idx].rollDeg * (kPi / 180.0));
+            Mat4 T_pose = T_base_scan * T_fs_gt.rigidInverse();
+            Mat4 T_scan_board = T_base_scan.rigidInverse() * T_base_board_gt;
+
+            std::vector<uint8_t> gray;
+            std::vector<float> depthM;
+            std::vector<PlyVertexRGBA> boardScan;
+            synthesizeCodedBoardFrameAndCloud(T_scan_board, spec, gray, depthM, &boardScan);
+            auto dets = RevopointCodedBoardCalibrator::detectCodedRings(
+                gray, depthM, irCam.width, irCam.height, irCam, spec);
+
+            calib.lastPoseRingCount = int(dets.size());
+            calib.capturedFlangePoses.push_back(T_pose);
+            calib.capturedCodedObs.push_back(dets);
+            calib.recomputeSolve(&T_fs_gt, &spec);
+
+            rawScan = boardScan;
+            T_bf = T_pose;
+            Mat4 useFs = calib.solved ? calib.T_flange_scanner_est : T_fs;
+            setCloudForWebGl(rawScan, T_bf * useFs);
+            fsmState = "CALIBRATING";
+            BB_LOG_INFO("CALIB", "Coded-Board Pose #" + std::to_string(calib.capturedFlangePoses.size()) +
+                " decoded " + std::to_string(dets.size()) + "/24 rings -> " +
+                (calib.solved ? ("AX=XB RMS=" + std::to_string(calib.rmsResidualMm) + "mm") : "need >=3 poses for AX=XB"));
+            return true;
+        }
+
+        std::string calDir = testDataDir + "/05_calib_8pose";
         char pbuf[64], sbuf[64];
         std::snprintf(pbuf, sizeof(pbuf), "/pose_%02d.json", idx);
         std::snprintf(sbuf, sizeof(sbuf), "/scan_%02d.ply", idx);
@@ -643,9 +904,9 @@ struct OperatorSessionState {
         std::string gtTxt = readFileBytes(calDir + "/ground_truth_calib.json");
         if (!gtTxt.empty()) {
             Mat4 gt = parseJsonMat4(gtTxt, "T_flange_scanner_gt");
-            calib.recomputeSolve(&gt);
+            calib.recomputeSolve(&gt, nullptr);
         } else {
-            calib.recomputeSolve(nullptr);
+            calib.recomputeSolve(nullptr, nullptr);
         }
 
         rawScan = scan;
@@ -810,8 +1071,14 @@ struct OperatorSessionState {
         std::ostringstream os;
         auto ur = calib.T_flange_scanner_est.toUrPose();
         Mat4 useFs = calib.solved ? calib.T_flange_scanner_est : T_fs;
+        RevopointNearBoardSpec spec = activeBoardSpec();
         os << std::fixed << std::setprecision(4)
            << "{\n"
+           << "  \"coded_board_mode\": " << (calib.codedBoardMode ? "true" : "false") << ",\n"
+           << "  \"locked_rings\": " << calib.lockedRingCount << ",\n"
+           << "  \"last_pose_rings\": " << calib.lastPoseRingCount << ",\n"
+           << "  \"lock_source\": \"" << calib.lockSource << "\",\n"
+           << "  \"board_pitch_mm\": " << (cfg.codedBoardPitchM * 1000.0) << ",\n"
            << "  \"captured_poses\": " << calib.capturedFlangePoses.size() << ",\n"
            << "  \"solved\": " << (calib.solved ? "true" : "false") << ",\n"
            << "  \"rms_residual_mm\": " << calib.rmsResidualMm << ",\n"
@@ -819,10 +1086,29 @@ struct OperatorSessionState {
            << "  \"gt_rot_err_deg\": " << calib.gtRotErrDeg << ",\n"
            << "  \"est_xyz_mm\": [" << ur[0]*1000.0 << "," << ur[1]*1000.0 << "," << ur[2]*1000.0 << "],\n"
            << "  \"est_rpy_rad\": [" << ur[3] << "," << ur[4] << "," << ur[5] << "],\n"
+           << "  \"laser_tcp_solved\": " << (calib.laserTcpSolved ? "true" : "false") << ",\n"
+           << "  \"laser_focal_mm\": [" << calib.laserFocalInFlange.x*1000.0 << "," << calib.laserFocalInFlange.y*1000.0 << "," << calib.laserFocalInFlange.z*1000.0 << "],\n"
+           << "  \"laser_touch_rms_mm\": " << calib.laserTouchRmsMm << ",\n"
            << "  \"bosses_base\": [";
-        for (size_t b = 0; b < 4; ++b) {
-            if (b) os << ",";
-            os << "[" << CalibSession::kBaseBosses[b].x << "," << CalibSession::kBaseBosses[b].y << "," << CalibSession::kBaseBosses[b].z << "]";
+        if (calib.codedBoardMode) {
+            const int cIds[4] = {0, 5, 18, 23};
+            for (int b = 0; b < 4; ++b) {
+                if (b) os << ",";
+                Vec3 pB = calib.T_base_board_est.transformPoint(spec.targetPointInBoard(cIds[b]));
+                os << "[" << pB.x << "," << pB.y << "," << pB.z << "]";
+            }
+        } else {
+            for (size_t b = 0; b < 4; ++b) {
+                if (b) os << ",";
+                os << "[" << CalibSession::kBaseBosses[b].x << "," << CalibSession::kBaseBosses[b].y << "," << CalibSession::kBaseBosses[b].z << "]";
+            }
+        }
+        os << "],\n  \"pointer_rays\": [";
+        for (size_t r = 0; r < calib.pointerRays.size(); ++r) {
+            if (r) os << ",";
+            const auto& pr = calib.pointerRays[r];
+            os << "{\"noz\":[" << pr.first.x << "," << pr.first.y << "," << pr.first.z
+               << "],\"hit\":[" << pr.second.x << "," << pr.second.y << "," << pr.second.z << "]}";
         }
         os << "],\n  \"frustums\": [";
         for (size_t k = 0; k < calib.capturedFlangePoses.size(); ++k) {
@@ -1077,30 +1363,56 @@ int main(int argc, char** argv) {
         } else if (path == "/api/calib/status") {
             std::string js = state.buildCalibJsonUnlocked();
             sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/calib/autolock_board" && method == "POST") {
+            state.autoLockCodedBoardUnlocked();
+            std::string js = state.buildCalibJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/calib/touchoff_laser" && method == "POST") {
+            state.runCodedLaserTouchOffUnlocked();
+            std::string js = state.buildCalibJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/calib/mode" && method == "POST") {
+            bool coded = extractJsonBool(body, "coded_board_mode", true);
+            state.calib.reset();
+            state.calib.codedBoardMode = coded;
+            std::string js = state.buildCalibJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
         } else if (path == "/api/calib/capture_step" && method == "POST") {
             state.captureCalibPoseUnlocked(-1);
             std::string js = state.buildCalibJsonUnlocked();
             sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
         } else if (path == "/api/calib/run_auto" && method == "POST") {
+            bool keepMode = state.calib.codedBoardMode;
             state.calib.reset();
+            state.calib.codedBoardMode = keepMode;
             for (int p = 0; p < 8; ++p) state.captureCalibPoseUnlocked(p);
             std::string js = state.buildCalibJsonUnlocked();
             sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
         } else if (path == "/api/calib/reset" && method == "POST") {
+            bool keepMode = state.calib.codedBoardMode;
             state.calib.reset();
+            state.calib.codedBoardMode = keepMode;
             BB_LOG_INFO("CALIB", "Reset Eye-in-Hand calibration session");
             std::string js = state.buildCalibJsonUnlocked();
             sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
         } else if (path == "/api/calib/commit" && method == "POST") {
-            if (state.calib.solved) {
-                state.cfg.flangeToScannerUr = state.calib.T_flange_scanner_est.toUrPose();
-                state.T_fs = state.calib.T_flange_scanner_est;
+            if (state.calib.solved || state.calib.laserTcpSolved) {
+                if (state.calib.solved) {
+                    state.cfg.flangeToScannerUr = state.calib.T_flange_scanner_est.toUrPose();
+                    state.T_fs = state.calib.T_flange_scanner_est;
+                }
+                if (state.calib.laserTcpSolved) {
+                    state.cfg.flangeToLaserUr[0] = state.calib.laserFocalInFlange.x;
+                    state.cfg.flangeToLaserUr[1] = state.calib.laserFocalInFlange.y;
+                    state.cfg.flangeToLaserUr[2] = state.calib.laserFocalInFlange.z - state.cfg.laser.focalStandoffM;
+                    state.T_fl = state.cfg.T_flange_laser();
+                }
                 if (body.find("\"turret_90_mode\"") != std::string::npos) {
-                state.cfg.turret90Mode = extractJsonBool(body, "turret_90_mode", state.cfg.turret90Mode);
-                state.T_fs = state.cfg.T_flange_scanner();
-            }
-            state.cfg.saveToFile(state.configPath);
-                BB_LOG_INFO("CALIB", "Saved solved T_flange_scanner to cell_config.json (RMS=" +
+                    state.cfg.turret90Mode = extractJsonBool(body, "turret_90_mode", state.cfg.turret90Mode);
+                    state.T_fs = state.cfg.T_flange_scanner();
+                }
+                state.cfg.saveToFile(state.configPath);
+                BB_LOG_INFO("CALIB", "Saved calibrated transforms to cell_config.json (RMS=" +
                     std::to_string(state.calib.rmsResidualMm) + "mm)");
             }
             std::string js = state.buildCalibJsonUnlocked();

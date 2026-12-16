@@ -818,6 +818,181 @@ int main(int argc, char** argv) {
               !vOverWrapJ1.umbilicalSafe && vOverWrapJ1.faultReason == "QBH_FIBER_UMBILICAL_LIMIT",
               "Dresspack Cable Sim Gate (J1 <=165deg, J5 <=137.5deg)",
               "q1_max=165deg, q5_max=137.5deg, overwrap_fault=" + vOverWrapJ1.faultReason);
+
+        // 7. Revopoint MIRACO Near-Mode 4x6 (24 Coded Rings + 15 Interstitial Plain Dots) Reference-Free AX=XB & 0.800m Pointer TCP
+        {
+            RevopointNearBoardSpec boardSpec{};
+            RevopointCodedBoardCalibrator::CameraIntrinsics irCam{800, 600, 458.814, 458.814, 400.0, 300.0}; // 800x600 Near-Mode IR scale
+
+            // Ground-truth unmeasured clamped board on worktable (X=0.58m, Y=-0.15m, Z=-0.55m, yaw=+17 deg, +Z_board up)
+            Mat4 T_base_board_gt = Mat4::fromUrPose(0.580, -0.150, -0.550, 0.0, 0.0, 17.0 * (kPi / 180.0));
+            Mat4 T_flange_scanner_gt = dressCfg.T_flange_scanner();
+            Mat4 T_flange_laser_gt   = dressCfg.T_flange_laser();
+
+            auto renderCodedBoardFrame = [&](const Mat4& T_scanner_board, std::vector<uint8_t>& gray, std::vector<float>& depthM) {
+                gray.assign(size_t(irCam.width * irCam.height), 32);
+                depthM.assign(size_t(irCam.width * irCam.height), 0.0f);
+                Mat4 T_bs = T_scanner_board.rigidInverse();
+                Vec3 oB = T_bs.translation();
+                for (int v = 0; v < irCam.height; ++v) {
+                    for (int u = 0; u < irCam.width; ++u) {
+                        Vec3 rayS{(double(u) - irCam.cx) / irCam.fx, (double(v) - irCam.cy) / irCam.fy, 1.0};
+                        Vec3 rayB = T_bs.transformVector(rayS);
+                        if (std::fabs(rayB.z) < 1e-8) continue;
+                        double t = -oB.z / rayB.z;
+                        if (t < 0.10 || t > 0.60) continue;
+                        Vec3 pB = oB + rayB * t;
+                        if (std::fabs(pB.x) > 0.105 || std::fabs(pB.y) > 0.075) continue;
+
+                        size_t idx = size_t(v * irCam.width + u);
+                        depthM[idx] = float(t); // Exact Z_scanner since rayS.z == 1.0
+                        uint8_t pix = 22;       // Matte black anodized calibration board background
+
+                        // Render all 24 coded binary-arc ring targets
+                        for (int id = 0; id < 24; ++id) {
+                            Vec3 c = boardSpec.targetPointInBoard(id);
+                            double dx = pB.x - c.x, dy = pB.y - c.y;
+                            double r = std::hypot(dx, dy);
+                            if (r <= boardSpec.centerDotRadiusM) {
+                                pix = 242;
+                                break;
+                            } else if (r >= boardSpec.codeRingInnerM && r <= boardSpec.codeRingOuterM) {
+                                double ang = std::atan2(dy, dx);
+                                if (ang < 0.0) ang += 2.0 * kPi;
+                                int sec = int(std::floor(ang / (2.0 * kPi / 12.0))) % 12;
+                                if ((boardSpec.canonicalCodebook12[size_t(id)] >> sec) & 1u) pix = 238;
+                                break;
+                            }
+                        }
+                        // Also render 3x5 = 15 uncoded plain interstitial white dots (must be ignored by coded detector!)
+                        for (int ir = 0; ir < boardSpec.rows - 1; ++ir) {
+                            for (int ic = 0; ic < boardSpec.cols - 1; ++ic) {
+                                double ix = (double(ic) + 0.5 - 0.5 * double(boardSpec.cols - 1)) * boardSpec.pitchM;
+                                double iy = (double(ir) + 0.5 - 0.5 * double(boardSpec.rows - 1)) * boardSpec.pitchM;
+                                if (std::hypot(pB.x - ix, pB.y - iy) <= 0.0020) pix = 236;
+                            }
+                        }
+                        gray[idx] = pix;
+                    }
+                }
+            };
+
+            // 8 Near-Mode wrist poses (220-280 mm standoff, +/-22 deg multi-axis tilts, arbitrary continuous J6 rolls, + partial FOV clip on pose 7!)
+            struct ViewOffset { double dx, dy, dz, rollDeg; Vec3 aimShift; };
+            const ViewOffset vOffs[8] = {
+                { 0.000,  0.000, 0.245,   0.0, { 0.000,  0.000, 0.0}},
+                { 0.075, -0.055, 0.250,  19.0, { 0.000,  0.000, 0.0}},
+                {-0.080, -0.050, 0.255, -27.0, { 0.000,  0.000, 0.0}},
+                { 0.070,  0.065, 0.240,  43.0, { 0.000,  0.000, 0.0}},
+                {-0.075,  0.060, 0.260, -51.0, { 0.000,  0.000, 0.0}},
+                { 0.025, -0.090, 0.235,  78.0, { 0.000,  0.000, 0.0}},
+                {-0.030,  0.092, 0.265, 134.0, { 0.000,  0.000, 0.0}},
+                { 0.065,  0.045, 0.215, 163.0, { 0.145,  0.085, 0.0}} // Clipped partial-FOV (~half board outside frustum) + steep roll!
+            };
+
+            std::vector<Mat4> calFlanges;
+            std::vector<std::vector<CodedRingObservation>> obsPerPose;
+            size_t pose0Count = 0, clippedPoseCount = 0;
+            bool zeroIdMismatches = true;
+
+            for (int k = 0; k < 8; ++k) {
+                Vec3 camOriginBase = T_base_board_gt.transformPoint({vOffs[k].dx, vOffs[k].dy, vOffs[k].dz});
+                Vec3 aimPtBase     = T_base_board_gt.transformPoint(vOffs[k].aimShift);
+                Mat4 T_base_scan   = Mat4::lookAtOpticalZ(camOriginBase, aimPtBase, {0, 1, 0}) *
+                                     Mat4::fromUrPose(0, 0, 0, 0, 0, vOffs[k].rollDeg * (kPi / 180.0));
+                Mat4 T_base_flange = T_base_scan * T_flange_scanner_gt.rigidInverse();
+                Mat4 T_scan_board  = T_base_scan.rigidInverse() * T_base_board_gt;
+
+                std::vector<uint8_t> gray;
+                std::vector<float> depthM;
+                renderCodedBoardFrame(T_scan_board, gray, depthM);
+                auto dets = RevopointCodedBoardCalibrator::detectCodedRings(gray, depthM, irCam.width, irCam.height, irCam, boardSpec);
+
+                for (const auto& d : dets) {
+                    Vec3 gtPtS = T_scan_board.transformPoint(boardSpec.targetPointInBoard(d.id));
+                    if ((gtPtS - d.posInScanner).norm() > 0.0015) zeroIdMismatches = false;
+                }
+                if (k == 0) pose0Count = dets.size();
+                if (k == 7) clippedPoseCount = dets.size();
+                calFlanges.push_back(T_base_flange);
+                obsPerPose.push_back(dets);
+            }
+
+            Mat4 T_base_board_est = Mat4::identity();
+            double rmsMm = 0.0;
+            Mat4 T_fs_est = RevopointCodedBoardCalibrator::solveReferenceFreeCodedBoardHandEye(
+                calFlanges, obsPerPose, &T_base_board_est, &rmsMm, boardSpec);
+
+            double fsTransErrMm = (T_fs_est.translation() - T_flange_scanner_gt.translation()).norm() * 1000.0;
+            double fsRotErrDeg  = Mat4::rotationErrorDeg(T_fs_est, T_flange_scanner_gt);
+            double bbTransErrMm = (T_base_board_est.translation() - T_base_board_gt.translation()).norm() * 1000.0;
+
+            check(pose0Count == 24 && clippedPoseCount >= 8 && clippedPoseCount < 24 &&
+                  zeroIdMismatches && fsTransErrMm < 0.35 && fsRotErrDeg < 0.08 && bbTransErrMm < 0.45,
+                  "Revopoint 24-Coded-Ring Detector + Ref-Free AX=XB",
+                  "p0=" + std::to_string(pose0Count) + "/24, clip=" + std::to_string(clippedPoseCount) +
+                  "/24, T_fs_err=" + std::to_string(fsTransErrMm) + "mm/" + std::to_string(fsRotErrDeg) +
+                  "deg, rms=" + std::to_string(rmsMm) + "mm");
+
+            // Verify 0.800m 650nm Red Guide Pointer 4-Corner Touch-Off (IDs 0, 5, 18, 23)
+            const std::vector<int> cornerIds = {0, 5, 18, 23};
+            std::vector<Mat4> touchFlanges;
+            for (size_t c = 0; c < cornerIds.size(); ++c) {
+                Vec3 pCornerBase = T_base_board_gt.transformPoint(boardSpec.targetPointInBoard(cornerIds[c]));
+                Vec3 laserOriginBase = pCornerBase + Vec3{0.04 * (c % 2 ? 1.0 : -1.0), 0.04 * (c >= 2 ? 1.0 : -1.0), 0.798};
+                // T_base_laser puts focal point at +0.800m along +Z_laser from nozzle tip (which is +0.110m ahead of flange -> z_focal = +0.910m in flange!)
+                Mat4 T_base_laser_noz = Mat4::lookAtOpticalZ(laserOriginBase, pCornerBase, {0, 1, 0});
+                // Shift along optical Z so T_flange_laser_gt.translation() lands right on pCornerBase!
+                Mat4 T_fl_focal = T_flange_laser_gt;
+                Vec3 focalInFlange = T_flange_laser_gt.transformPoint({0.0, 0.0, 0.800});
+                T_fl_focal(0, 3) = focalInFlange.x; T_fl_focal(1, 3) = focalInFlange.y; T_fl_focal(2, 3) = focalInFlange.z;
+                Mat4 T_target_focal = T_base_laser_noz;
+                T_target_focal(0, 3) = pCornerBase.x; T_target_focal(1, 3) = pCornerBase.y; T_target_focal(2, 3) = pCornerBase.z;
+                touchFlanges.push_back(T_target_focal * T_fl_focal.rigidInverse());
+            }
+            double touchRmsMm = 0.0;
+            Vec3 estFocalInFlange = RevopointCodedBoardCalibrator::solveLaserFocalPointFromBoardTouchOff(
+                touchFlanges, cornerIds, T_base_board_est, &touchRmsMm, boardSpec);
+            Vec3 gtFocalInFlange = T_flange_laser_gt.transformPoint({0.0, 0.0, 0.800});
+            double tcpErrMm = (estFocalInFlange - gtFocalInFlange).norm() * 1000.0;
+            check(tcpErrMm < 0.50 && touchRmsMm < 0.25,
+                  "0.800m 650nm Red-Pointer 4-Corner Focal TCP Lock",
+                  "focal_flange=[" + std::to_string(estFocalInFlange.x) + "," + std::to_string(estFocalInFlange.y) + "," +
+                  std::to_string(estFocalInFlange.z) + "]m, err=" + std::to_string(tcpErrMm) + "mm");
+
+            // Verify Blind 24-Ring Codebook Auto-Lock from a Single UVC Frame with Scrambled/Unknown Silkscreen Order!
+            RevopointNearBoardSpec customPrintedBoard{};
+            customPrintedBoard.pitchM = 0.0285; // Custom 28.5 mm pitch + reversed/permuted silkscreen codes!
+            for (size_t i = 0; i < 24; ++i) {
+                customPrintedBoard.canonicalCodebook12[i] = boardSpec.canonicalCodebook12[(i * 7 + 3) % 24];
+            }
+            // Ensure smallest corner code sits at ID 0 so canonical 180-deg anchor matches ID 0!
+            if (customPrintedBoard.canonicalCodebook12[23] < customPrintedBoard.canonicalCodebook12[0]) {
+                std::swap(customPrintedBoard.canonicalCodebook12[0], customPrintedBoard.canonicalCodebook12[23]);
+            }
+            Mat4 T_scan_board_lock = Mat4::lookAtOpticalZ(
+                T_base_board_gt.transformPoint({0.01, -0.01, 0.240}), T_base_board_gt.translation(), {0, 1, 0}).rigidInverse() * T_base_board_gt;
+            std::vector<uint8_t> lockGray;
+            std::vector<float> lockDepth;
+            // Render using customPrintedBoard
+            {
+                auto savedSpec = boardSpec;
+                boardSpec = customPrintedBoard;
+                renderCodedBoardFrame(T_scan_board_lock, lockGray, lockDepth);
+                boardSpec = savedSpec;
+            }
+            RevopointNearBoardSpec blindLockedSpec{};
+            blindLockedSpec.canonicalCodebook12.fill(0);
+            blindLockedSpec.pitchM = 0.020; // Wrong initial guess -> must be auto-measured!
+            int lockedCnt = RevopointCodedBoardCalibrator::autoLockCodebookFromFrame(
+                lockGray, lockDepth, irCam.width, irCam.height, blindLockedSpec, irCam);
+            bool exactCodebookMatch = (blindLockedSpec.canonicalCodebook12 == customPrintedBoard.canonicalCodebook12);
+            double pitchErrMm = std::fabs(blindLockedSpec.pitchM - customPrintedBoard.pitchM) * 1000.0;
+            check(lockedCnt == 24 && exactCodebookMatch && pitchErrMm < 0.15,
+                  "One-Click 24-Ring Blind Codebook & Pitch Auto-Lock",
+                  "locked=" + std::to_string(lockedCnt) + "/24, exact_24_codes=" + std::to_string(exactCodebookMatch) +
+                  ", pitch_err=" + std::to_string(pitchErrMm) + "mm");
+        }
     }
 
     std::printf("\n================================================================================\n");
