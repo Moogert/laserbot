@@ -217,9 +217,26 @@
         </div>
 
         <div class="btns">
-          <button class="btn" onclick="loadScene()">Replan</button>
-          <button class="btn" id="btn-scan-miraco" onclick="captureMiraco()">Scan MIRACO</button>
+          <button class="btn ok" id="btn-auto-scan" style="padding:5.5px 5px;font-size:10.5px;" onclick="runAdaptiveScan(false)" title="1-Click Scout -> 3D Frontier NBV Set-Cover -> 3.5mm Voxel Stitch">Auto-Scan</button>
+          <button class="btn" id="btn-rand-part" style="padding:5.5px 5px;font-size:10.5px;border-color:#58a6ff;color:#79c0ff;" onclick="runAdaptiveScan(true)" title="Throw an arbitrary unknown 3D object (rotated L-casting, drum, channel, gearbox, rocker) onto table & Auto-Scan">Random Part</button>
+          <button class="btn" id="btn-scan-miraco" style="padding:5.5px 5px;font-size:10.5px;" onclick="captureMiraco()" title="Single stationary MIRACO UVC snapshot">1-Shot</button>
+          <button class="btn" style="flex:0.65;padding:5.5px 4px;font-size:10.5px;" onclick="loadScene()">Replan</button>
         </div>
+        <div id="scan-plan-panel" style="display:none;margin-top:6px;padding:6px 7px;background:#0d131d;border:1px solid #26354d;border-radius:6px;font-size:10px;line-height:1.38;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <span id="sp-regime" style="font-weight:700;color:#58a6ff;">NBV PLAN</span>
+            <div style="display:flex;gap:3px;">
+              <button class="mini-tog on" id="btn-sp-frontiers" onclick="toggleScanLayer('frontiers')" title="Toggle 3D Cliff (orange), Void (magenta) & Clip (blue) frontiers">Frontiers</button>
+              <button class="mini-tog on" id="btn-sp-cands" onclick="toggleScanLayer('cands')" title="Toggle 18-pose candidate dome (red = IK/collision rejected, grey = redundant)">Dome</button>
+              <button class="mini-tog" id="btn-sp-play" onclick="playAdaptiveScanSequence()" title="Animate robot wrist scan sequence & progressive point-cloud build">&#9654; Replay</button>
+            </div>
+          </div>
+          <div id="sp-steps" style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:5px;"></div>
+          <div id="sp-env" style="color:#7ee787;font-family:Consolas,monospace;font-size:9.5px;"></div>
+          <div id="sp-stats" style="color:#94a3b8;font-family:Consolas,monospace;font-size:9.5px;margin-top:2px;"></div>
+          <div id="sp-vlm" style="color:#d2a8ff;font-size:9.5px;margin-top:3px;border-top:1px solid #1e293b;padding-top:3px;"></div>
+        </div>
+        <div id="adapt-scan-badge" class="smart-note" style="margin-top:4px;margin-bottom:0;display:none;"></div>
       </div>
 
       <!-- CONTAMINANT TARGETING + THRESHOLD + BUFFER + MODDABLE BOUNDARY -->
@@ -917,6 +934,7 @@ function mLook(eye, ctr) {
 }
 
 let rawCloud = null, waypoints = [], solidRobot = true, animPlay = true, showCone = true, animIdx = 0, lastTick = 0;
+let lastAdaptiveData = null, scanInspectStep = -1, showScanFrontiers = true, showScanCands = true, scanReplayTimer = null, cachedFullCloud = null;
 
 function toggleRobotStyle() {
   solidRobot = !solidRobot;
@@ -1008,8 +1026,8 @@ function render(ts) {
   drawMesh(pathBuf,  gl.LINES,  false);
   drawMesh(calibBuf, gl.LINES,  false);
 
-  if (waypoints.length > 0) {
-    if (animPlay && waypoints.length > 1 && ts - lastTick > 85) {
+  if (waypoints.length > 0 || scanInspectStep >= 0) {
+    if (scanInspectStep < 0 && animPlay && waypoints.length > 1 && ts - lastTick > 85) {
       animIdx = (animIdx + 1) % waypoints.length;
       lastTick = ts;
       buildRobotVisuals(waypoints[animIdx]);
@@ -1081,6 +1099,15 @@ function updateUiStatus(st) {
     }
   } else {
     document.getElementById('smart-badge').textContent = 'No enabled contaminant inside boundary';
+  }
+
+  const asb = document.getElementById('adapt-scan-badge');
+  if (st.adaptive_active && st.adaptive_summary) {
+    asb.style.display = 'block';
+    asb.textContent = 'NBV: ' + st.adaptive_summary;
+    asb.title = st.adaptive_summary;
+  } else {
+    asb.style.display = 'none';
   }
 
   const pf = document.getElementById('pill-fsm');
@@ -1198,6 +1225,7 @@ async function syncAll() {
 
   updateUiStatus(st);
   rawCloud = new Float32Array(buf);
+  cachedFullCloud = rawCloud;
   rebuildCloudColors();
 
   waypoints = plan.waypoints || [];
@@ -1249,6 +1277,10 @@ function resetBoundaryAuto() {
 }
 
 async function loadScene(reloadScan = true) {
+  stopScanReplay();
+  scanInspectStep = -1;
+  lastAdaptiveData = null;
+  document.getElementById('scan-plan-panel').style.display = 'none';
   calibBuf.count = 0;
   const body = {
     scene: document.getElementById('scene-select').value,
@@ -1332,9 +1364,188 @@ function onManualPatternEdit() {
   if (waypoints.length) buildRobotVisuals(waypoints[animIdx % waypoints.length]);
 }
 
+function addCross3D(p, c, pos, rad, col) {
+  p.push(pos[0]-rad,pos[1],pos[2], pos[0]+rad,pos[1],pos[2]); c.push(...col, ...col);
+  p.push(pos[0],pos[1]-rad,pos[2], pos[0],pos[1]+rad,pos[2]); c.push(...col, ...col);
+  p.push(pos[0],pos[1],pos[2]-rad, pos[0],pos[1],pos[2]+rad); c.push(...col, ...col);
+}
+
+function renderAdaptiveFrustums(ad) {
+  if (!ad || !ad.active || !ad.views || !ad.views.length) return;
+  const p = [], c = [];
+
+  // 1. 3D Frontier Markers from Scout Pose 0: Orange = Unseen Cliff Wall, Magenta = Pocket/Bevel Shadow, Blue = FOV Clip
+  if (showScanFrontiers && ad.frontiers) {
+    for (const f of ad.frontiers) {
+      const fx = f[0], fy = f[1], fz = f[2], nx = f[3], ny = f[4], nz = f[5], kind = f[6];
+      const col = (kind === 0) ? [1.0, 0.52, 0.10] : ((kind === 1) ? [0.96, 0.30, 0.86] : [0.25, 0.72, 1.0]);
+      addCross3D(p, c, [fx, fy, fz], 0.009, col);
+      p.push(fx, fy, fz, fx + nx*0.032, fy + ny*0.032, fz + nz*0.032);
+      c.push(...col, ...col);
+    }
+  }
+
+  // 2. Candidate Hemisphere Evaluation Dome: Red X = Rejected by IK/Capsule/Cable, Slate = Redundant Low-Gain
+  if (showScanCands && ad.candidates) {
+    for (const cd of ad.candidates) {
+      if (cd.selected) continue;
+      const col = cd.ok ? [0.32, 0.40, 0.52] : [0.95, 0.24, 0.24];
+      addCross3D(p, c, cd.origin, cd.ok ? 0.011 : 0.015, col);
+      if (cd.ok) {
+        const ax = cd.origin[0] + (cd.aim[0]-cd.origin[0])*0.12;
+        const ay = cd.origin[1] + (cd.aim[1]-cd.origin[1])*0.12;
+        const az = cd.origin[2] + (cd.aim[2]-cd.origin[2])*0.12;
+        p.push(...cd.origin, ax, ay, az); c.push(...col, ...col);
+      }
+    }
+  }
+
+  // 3. Selected Scan-Orbit Path + Camera Frustum Pyramids (Gold = Pose 0 Scout, Cyan = Chosen NBV, White/Green = Active Step)
+  for (let i = 0; i < ad.views.length; i++) {
+    const v = ad.views[i];
+    const o = v.origin, q = v.quad, a = v.aim;
+    const isSelStep = (scanInspectStep === i);
+    const dimmed = (scanInspectStep >= 0 && i > scanInspectStep);
+    let fCol = (i === 0) ? [1.0, 0.82, 0.22] : [0.22, 0.90, 1.0];
+    if (isSelStep) fCol = [0.35, 1.0, 0.55];
+    else if (dimmed) fCol = [0.24, 0.30, 0.38];
+
+    if (i > 0) {
+      const prevO = ad.views[i - 1].origin;
+      p.push(...prevO, ...o);
+      const pathCol = dimmed ? [0.24, 0.30, 0.38] : [0.98, 0.78, 0.25];
+      c.push(...pathCol, ...pathCol);
+    }
+
+    for (let k = 0; k < 4; k++) {
+      const qn = q[(k + 1) % 4];
+      p.push(...o, ...q[k]);  c.push(...fCol, ...fCol);
+      p.push(...q[k], ...qn); c.push(...fCol, ...fCol);
+    }
+    p.push(...o, ...a); c.push(...fCol, isSelStep ? 0.35 : 0.20, 0.98, 0.55);
+  }
+  uploadUnlit(calibBuf, p, c);
+}
+
+function renderScanPlanPanel(ad) {
+  const panel = document.getElementById('scan-plan-panel');
+  if (!ad || !ad.active) { panel.style.display = 'none'; return; }
+  panel.style.display = 'block';
+  document.getElementById('sp-regime').textContent = `${ad.regime} (${ad.view_count}V · ${ad.frontier_coverage_pct.toFixed(0)}% cov)`;
+
+  const stepsEl = document.getElementById('sp-steps');
+  let btns = ad.views.map((v, idx) => {
+    const on = (scanInspectStep === idx) ? 'on' : '';
+    const shortLbl = idx === 0 ? '0:Scout' : `${idx}:${v.label.split(':')[1] ? v.label.split(':')[1].trim().split(' ')[0] : 'NBV'}`;
+    return `<button class="mini-tog ${on}" onclick="selectScanStep(${idx})" title="${v.label} (${v.pts} pts)">${shortLbl}</button>`;
+  }).join('');
+  btns += `<button class="mini-tog ${scanInspectStep < 0 ? 'on' : ''}" onclick="selectScanStep(-1)" title="Show final fused 3.5mm cloud + 2000W cleaning trajectory">Fused+Zap</button>`;
+  stepsEl.innerHTML = btns;
+
+  if (ad.envelope) {
+    const e = ad.envelope;
+    const envEl = document.getElementById('sp-env');
+    envEl.style.color = e.fits_stationary ? '#7ee787' : '#f2cc60';
+    envEl.textContent = `[${e.code}] ${e.note}`;
+  }
+
+  const okCands = (ad.candidates || []).filter(x => x.ok).length;
+  const rejCands = (ad.candidates || []).length - okCands;
+  const sc = ad.scout || {cliffs:0, voids:0, span_mm:[0,0,0]};
+  document.getElementById('sp-stats').textContent =
+    `Scout: ${Math.round(sc.span_mm[0])}x${Math.round(sc.span_mm[1])}x${Math.round(sc.span_mm[2])}mm | Cliffs:${sc.cliffs} Voids:${sc.voids} | Dome:${okCands} ok/${rejCands} rej`;
+
+  if (ad.vlm) {
+    document.getElementById('sp-vlm').textContent = `AI Prior (${ad.vlm.mode === 'LIVE_LOCAL_VLM_11434' ? 'Live VLM' : 'Spatial'}): ${ad.vlm.object_guess} — ${ad.vlm.reasoning}`;
+  }
+}
+
+function toggleScanLayer(which) {
+  if (which === 'frontiers') {
+    showScanFrontiers = !showScanFrontiers;
+    document.getElementById('btn-sp-frontiers').classList.toggle('on', showScanFrontiers);
+  } else {
+    showScanCands = !showScanCands;
+    document.getElementById('btn-sp-cands').classList.toggle('on', showScanCands);
+  }
+  if (lastAdaptiveData) renderAdaptiveFrustums(lastAdaptiveData);
+}
+
+function stopScanReplay() {
+  if (scanReplayTimer) { clearInterval(scanReplayTimer); scanReplayTimer = null; }
+  const pb = document.getElementById('btn-sp-play');
+  if (pb) { pb.classList.remove('on'); pb.innerHTML = '&#9654; Replay'; }
+}
+
+async function selectScanStep(stepIdx) {
+  if (!lastAdaptiveData || !lastAdaptiveData.views) return;
+  scanInspectStep = stepIdx;
+  if (stepIdx >= 0 && stepIdx < lastAdaptiveData.views.length) {
+    const v = lastAdaptiveData.views[stepIdx];
+    const buf = await (await api(`/api/adaptive_scan_cloud.bin?step=${stepIdx}`)).arrayBuffer();
+    rawCloud = new Float32Array(buf);
+    rebuildCloudColors();
+    // Flip MIRACO blast visor OPEN & move 3D robot arm to this exact verified scan pose!
+    const prevShutter = shutterClosed;
+    shutterClosed = false;
+    if (v.frames && v.frames.length >= 9) buildRobotVisuals({ frames: v.frames, laser_on: false });
+    shutterClosed = prevShutter;
+
+    // Draw 850nm structured-IR scan rays from MIRACO lens to target surface!
+    const bp = [], bc = [];
+    for (const qc of v.quad) {
+      bp.push(...v.origin, ...qc); bc.push(0.15, 0.92, 1.0, 0.10, 0.55, 0.75);
+    }
+    bp.push(...v.origin, ...v.aim); bc.push(1.0, 0.85, 0.25, 0.25, 0.98, 0.65);
+    uploadUnlit(beamBuf, bp, bc);
+  } else {
+    // Restore full fused surfel cloud + closed blast visor + 2000W cleaning toolpath
+    if (cachedFullCloud) { rawCloud = cachedFullCloud; rebuildCloudColors(); }
+    if (waypoints.length) buildRobotVisuals(waypoints[animIdx % waypoints.length]);
+    else beamBuf.count = 0;
+  }
+  renderScanPlanPanel(lastAdaptiveData);
+  renderAdaptiveFrustums(lastAdaptiveData);
+}
+
+function playAdaptiveScanSequence() {
+  if (!lastAdaptiveData || !lastAdaptiveData.views || !lastAdaptiveData.views.length) return;
+  if (scanReplayTimer) { stopScanReplay(); selectScanStep(-1); return; }
+  const pb = document.getElementById('btn-sp-play');
+  pb.classList.add('on'); pb.textContent = 'Stop';
+  let s = 0;
+  selectScanStep(0);
+  scanReplayTimer = setInterval(() => {
+    s++;
+    if (s < lastAdaptiveData.views.length) {
+      selectScanStep(s);
+    } else {
+      stopScanReplay();
+      selectScanStep(-1);
+    }
+  }, 950);
+}
+
+async function runAdaptiveScan(spawnRandom = false) {
+  stopScanReplay();
+  const btn = document.getElementById(spawnRandom ? 'btn-rand-part' : 'btn-auto-scan');
+  const origTxt = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Scanning...';
+  try {
+    const ad = await (await api('/api/adaptive_scan', { method: 'POST', body: JSON.stringify({ spawn_random: spawnRandom }) })).json();
+    lastAdaptiveData = ad;
+    scanInspectStep = -1;
+    await syncAll();
+    renderScanPlanPanel(ad);
+    renderAdaptiveFrustums(ad);
+  } finally {
+    btn.disabled = false; btn.textContent = origTxt;
+  }
+}
+
 async function captureMiraco() {
   const btn = document.getElementById('btn-scan-miraco');
-  btn.disabled = true; btn.textContent = 'Scanning...';
+  btn.disabled = true; btn.textContent = 'Snap...';
   try {
     await api('/api/capture_miraco', { method: 'POST', body: '{}' });
     document.getElementById('scene-select').value = 'live_miraco_uvc';
@@ -1342,7 +1553,7 @@ async function captureMiraco() {
     customBoundOn = false;
     await syncAll();
   } finally {
-    btn.disabled = false; btn.textContent = 'Scan MIRACO';
+    btn.disabled = false; btn.textContent = '1-Shot UVC';
   }
 }
 

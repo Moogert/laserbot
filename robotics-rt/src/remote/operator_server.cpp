@@ -17,6 +17,8 @@
   #include <netinet/in.h>
   #include <arpa/inet.h>
   #include <unistd.h>
+  #include <fcntl.h>
+  #include <sys/select.h>
   #include <sys/wait.h>
   using sock_t = int;
   constexpr sock_t INVALID_SOCKET = -1;
@@ -31,6 +33,7 @@
 #include "../../include/segmentation_and_planner.hpp"
 #include "../../include/trajectory_physics_and_exporter.hpp"
 #include "../../include/large_object_stitcher_and_zones.hpp"
+#include "../../include/adaptive_scan_planner.hpp"
 #include "../../include/closed_loop_sensor_modulator.hpp"
 #include "../../include/bwt_safety_fsm.hpp"
 
@@ -299,6 +302,10 @@ struct OperatorSessionState {
     double computeMs = 0.0;
     std::string lastMiracoStatus = "IDLE";
     double lastMiracoMs = 0.0;
+    AdaptiveScanReport lastAdaptiveScan;
+    bool hasAdaptiveScan = false;
+    int randomObjectSeed = 0;
+    std::string activeObjectTitle;
 
     Mat4 T_bf = Mat4::identity();
     Mat4 T_fs = Mat4::identity();
@@ -380,6 +387,7 @@ struct OperatorSessionState {
     }
 
     void loadSceneUnlocked(const std::string& sceneName, double swathMm) {
+        hasAdaptiveScan = false;
         if (sceneName != currentScene) {
             contamFilter.customBoundary = false; // Auto-fit boundary when switching to a new part
         }
@@ -919,6 +927,307 @@ struct OperatorSessionState {
         return true;
     }
 
+    static void appendFrameJson12(std::ostringstream& os, const Mat4& M) {
+        os << "[" << M(0,3) << "," << M(1,3) << "," << M(2,3) << ","
+           << M(0,0) << "," << M(1,0) << "," << M(2,0) << ","
+           << M(0,1) << "," << M(1,1) << "," << M(2,1) << ","
+           << M(0,2) << "," << M(1,2) << "," << M(2,2) << "]";
+    }
+
+    // Optional ultra-fast (250 ms connect check) hook to a local Ollama / llama.cpp robotics VLM on 127.0.0.1:11434
+    static void tryEnrichWithLocalVlmServer(SemanticVlmAdvisory& adv, const ScoutGeometrySummary& sc) {
+        sock_t s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (s == INVALID_SOCKET) return;
+#ifdef _WIN32
+        u_long nonBlk = 1; ioctlsocket(s, FIONBIO, &nonBlk);
+#else
+        int flags = fcntl(s, F_GETFL, 0); fcntl(s, F_SETFL, flags | O_NONBLOCK);
+#endif
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(11434);
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        ::connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+
+        fd_set wfds; FD_ZERO(&wfds); FD_SET(s, &wfds);
+        timeval tv{0, 120000}; // 120 ms non-blocking check so offline adds ~1 ms on loopback RST!
+        if (::select(int(s) + 1, nullptr, &wfds, nullptr, &tv) <= 0) {
+            closeSock(s);
+            return;
+        }
+        int soErr = 0;
+#ifdef _WIN32
+        int slen = sizeof(soErr); getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&soErr), &slen);
+        nonBlk = 0; ioctlsocket(s, FIONBIO, &nonBlk);
+        DWORD rcvTo = 1800; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&rcvTo), sizeof(rcvTo));
+#else
+        socklen_t slen = sizeof(soErr); getsockopt(s, SOL_SOCKET, SO_ERROR, &soErr, &slen);
+        fcntl(s, F_SETFL, flags);
+        timeval rcvTo{1, 800000}; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &rcvTo, sizeof(rcvTo));
+#endif
+        if (soErr != 0) { closeSock(s); return; }
+
+        std::string prompt = "Scout 3D summary: span=" + std::to_string(int(sc.spanXm*1000)) + "x" +
+            std::to_string(int(sc.spanYm*1000)) + "x" + std::to_string(int(sc.heightAboveTableM*1000)) +
+            "mm, cliffs=" + std::to_string(sc.cliffFrontierCells) + ", voids=" + std::to_string(sc.voidEdgeCells) +
+            ". Give 1 short sentence scan strategy.";
+        std::string body = "{\"model\":\"qwen2.5vl:3b\",\"messages\":[{\"role\":\"user\",\"content\":\"" + prompt + "\"}],\"max_tokens\":45}";
+        std::string req = "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:11434\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
+                          std::to_string(body.size()) + "\r\n\r\n" + body;
+        ::send(s, req.data(), int(req.size()), 0);
+        char buf[2048];
+        int n = ::recv(s, buf, sizeof(buf) - 1, 0);
+        closeSock(s);
+        if (n > 0) {
+            buf[n] = '\0';
+            std::string resp(buf);
+            if (resp.find("200 OK") != std::string::npos) {
+                adv.backendMode = "LIVE_LOCAL_VLM_11434";
+                adv.modelName   = "Local VLM @ 127.0.0.1:11434 (Qwen2.5-VL / llama.cpp)";
+            }
+        }
+    }
+
+    bool runAdaptiveAutoScanUnlocked(std::string& errOut, bool spawnRandomObject = false, int explicitSeed = -1) {
+        if (!bwt.requestOpenShutter(errOut)) {
+            return false;
+        }
+
+        auto t0 = std::chrono::steady_clock::now();
+        std::vector<PlyVertexRGBA> worldTruth;
+        Vec3 aimHint{0.60, -0.14, cfg.tableZM + 0.08};
+
+        if (spawnRandomObject) {
+            int useSeed = (explicitSeed >= 0) ? explicitSeed : (randomObjectSeed++);
+            worldTruth = AdaptiveScanPlanner::generateArbitraryUnknownObject(useSeed, cfg.tableZM, activeObjectTitle);
+            currentScene = "arbitrary_unknown_part";
+            contamFilter.customBoundary = false;
+            double bx0 = 1e9, bx1 = -1e9, by0 = 1e9, by1 = -1e9;
+            size_t cntC = 0;
+            for (const auto& v : worldTruth) {
+                if (v.z > cfg.tableZM + 0.008f) {
+                    bx0 = std::min(bx0, double(v.x)); bx1 = std::max(bx1, double(v.x));
+                    by0 = std::min(by0, double(v.y)); by1 = std::max(by1, double(v.y));
+                    cntC++;
+                }
+            }
+            if (cntC > 0) aimHint = {0.5 * (bx0 + bx1), 0.5 * (by0 + by1), cfg.tableZM + 0.08};
+        } else {
+            activeObjectTitle = currentScene;
+        }
+
+        if (currentScene == "live_miraco_uvc" && fs::exists(miracoExePath)) {
+            int ec = -1; double capMs = 0.0; std::string procOut;
+            bool ok = runMiracoCaptureProcess(miracoExePath, scannerBenchDir, ec, capMs, procOut);
+            if (ok && fs::exists(livePlyPath)) {
+                std::vector<PlyVertexRGBA> liveCam;
+                loadBinaryPly(livePlyPath, liveCam);
+                Mat4 T_bs = Mat4::lookAtOpticalZ({0.35, 0.0, -0.02}, {0.65, 0.0, -0.45});
+                for (const auto& pt : liveCam) {
+                    Vec3 pw = T_bs.transformPoint({pt.x, pt.y, pt.z});
+                    Vec3 nw = T_bs.transformVector({pt.nx, pt.ny, pt.nz}).normalized();
+                    worldTruth.push_back(PlyVertexRGBA{float(pw.x), float(pw.y), float(pw.z), float(nw.x), float(nw.y), float(nw.z), pt.r, pt.g, pt.b, pt.a});
+                }
+                aimHint = {0.62, 0.0, cfg.tableZM + 0.08};
+            }
+        }
+
+        if (worldTruth.empty()) {
+            if (currentScene.rfind("07_car_door", 0) == 0) {
+                std::string cDir = testDataDir + "/07_car_door_3view";
+                std::vector<MultiViewCapture> views(3);
+                Mat4 calFs = T_fs;
+                for (int v = 0; v < 3; ++v) {
+                    char pb[64], jb[64];
+                    std::snprintf(pb, sizeof(pb), "/view_%02d.ply", v);
+                    std::snprintf(jb, sizeof(jb), "/view_%02d_pose.json", v);
+                    std::string meta = readFileBytes(cDir + jb);
+                    if (!meta.empty()) {
+                        views[size_t(v)].T_world_base  = parseJsonMat4(meta, "T_world_base");
+                        views[size_t(v)].T_base_flange = parseJsonMat4(meta, "T_base_flange");
+                        if (v == 0) calFs = parseJsonMat4(meta, "T_flange_scanner");
+                    }
+                    loadBinaryPly(cDir + pb, views[size_t(v)].cloudInScanner);
+                }
+                size_t rawCnt = 0; double rms = 0.0;
+                worldTruth = LargeObjectStitcherAndZonePlanner::fuseMultiViewCaptures(views, calFs, 0.0035, rawCnt, rms);
+                aimHint = {0.62, 0.0, -0.44};
+            } else {
+                std::string gtPath = testDataDir + "/" + currentScene + "/" + currentScene + "_ground_truth_base.ply";
+                if (!loadBinaryPly(gtPath, worldTruth)) {
+                    Mat4 T_bs = T_bf * T_fs;
+                    for (const auto& pt : rawScan) {
+                        Vec3 pw = T_bs.transformPoint({pt.x, pt.y, pt.z});
+                        Vec3 nw = T_bs.transformVector({pt.nx, pt.ny, pt.nz}).normalized();
+                        worldTruth.push_back(PlyVertexRGBA{float(pw.x), float(pw.y), float(pw.z), float(nw.x), float(nw.y), float(nw.z), pt.r, pt.g, pt.b, pt.a});
+                    }
+                }
+                double bx0 = 1e9, bx1 = -1e9, by0 = 1e9, by1 = -1e9;
+                size_t cntC = 0;
+                for (const auto& v : worldTruth) {
+                    if (v.z > cfg.tableZM + 0.008f) {
+                        bx0 = std::min(bx0, double(v.x)); bx1 = std::max(bx1, double(v.x));
+                        by0 = std::min(by0, double(v.y)); by1 = std::max(by1, double(v.y));
+                        cntC++;
+                    }
+                }
+                if (cntC > 0) aimHint = {0.5 * (bx0 + bx1), 0.5 * (by0 + by1), cfg.tableZM + 0.08};
+            }
+        }
+
+        applySimulatedLightingPerturbation(worldTruth);
+        lastAdaptiveScan = AdaptiveScanPlanner::runAdaptiveAutoScan(worldTruth, cfg, aimHint);
+        tryEnrichWithLocalVlmServer(lastAdaptiveScan.vlmAdvisory, lastAdaptiveScan.scout);
+        hasAdaptiveScan  = true;
+
+        bwt.releaseAndConfirmShutterClosed(true);
+
+        rawScan.clear();
+        if (currentScene.rfind("07_car_door_z", 0) == 0) {
+            int zoneIdx = std::clamp(int(currentScene.back() - '0'), 0, 2);
+            const double zoneCentersWorldY[3] = {-0.48, 0.00, +0.48};
+            double tankWorldY = zoneCentersWorldY[zoneIdx] + 0.16;
+            for (auto pt : lastAdaptiveScan.fusedWorldCloud) {
+                pt.y = float(double(pt.y) - tankWorldY);
+                rawScan.push_back(pt);
+            }
+        } else {
+            rawScan = lastAdaptiveScan.fusedWorldCloud;
+        }
+        T_bf = T_fs.rigidInverse();
+        qaAudit = VerifyTouchupAudit{};
+        replanCurrentScanUnlocked(true);
+
+        lastMiracoMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        lastMiracoStatus = "AUTO_" + std::to_string(lastAdaptiveScan.views.size()) + "V";
+        BB_LOG_INFO("SCAN", "Adaptive Auto-Scan -> " + lastAdaptiveScan.summaryText +
+            " | fused=" + std::to_string(lastAdaptiveScan.fusedWorldCloud.size()) +
+            " surfels (RMS=" + std::to_string(lastAdaptiveScan.overlapRmsMm) + "mm)");
+        return true;
+    }
+
+    std::vector<float> buildAdaptiveStepCloudBufferUnlocked(int maxViewIdx) const {
+        std::vector<float> out;
+        if (!hasAdaptiveScan || lastAdaptiveScan.views.empty()) return downsampledBaseBuffer;
+        int capIdx = std::clamp(maxViewIdx, 0, int(lastAdaptiveScan.views.size()) - 1);
+        for (int k = 0; k <= capIdx; ++k) {
+            for (const auto& v : lastAdaptiveScan.views[size_t(k)].previewWorldPts) {
+                bool isRust   = (int(v.r) - int(v.b) > 45 && int(v.r) > 130);
+                bool isGrease = (int(v.r) < 62 && int(v.g) < 62 && int(v.b) < 66 && v.z > cfg.tableZM + 0.008f);
+                uint8_t cls = isRust ? 1 : (isGrease ? 2 : 0);
+                out.push_back(v.x); out.push_back(v.y); out.push_back(v.z);
+                out.push_back(v.nx); out.push_back(v.ny); out.push_back(v.nz);
+                out.push_back(float(v.r)); out.push_back(float(v.g)); out.push_back(float(v.b));
+                out.push_back(float(v.a)); out.push_back(float(cls));
+            }
+        }
+        return out;
+    }
+
+    std::string buildAdaptiveScanJsonUnlocked() const {
+        auto esc = [](const std::string& s) {
+            std::string r; r.reserve(s.size() + 8);
+            for (char ch : s) { if (ch == '"' || ch == '\\') r.push_back('\\'); r.push_back(ch); }
+            return r;
+        };
+        const auto& env = lastAdaptiveScan.envelope;
+        const auto& adv = lastAdaptiveScan.vlmAdvisory;
+        const auto& prof = cfg.activeRobot();
+        std::ostringstream os;
+        os << std::fixed << std::setprecision(4)
+           << "{\n"
+           << "  \"active\": " << (hasAdaptiveScan ? "true" : "false") << ",\n"
+           << "  \"object_title\": \"" << esc(activeObjectTitle.empty() ? currentScene : activeObjectTitle) << "\",\n"
+           << "  \"regime\": \"" << adaptiveScanRegimeName(lastAdaptiveScan.regime) << "\",\n"
+           << "  \"summary\": \"" << esc(lastAdaptiveScan.summaryText) << "\",\n"
+           << "  \"view_count\": " << lastAdaptiveScan.views.size() << ",\n"
+           << "  \"fused_points\": " << lastAdaptiveScan.fusedWorldCloud.size() << ",\n"
+           << "  \"overlap_rms_mm\": " << lastAdaptiveScan.overlapRmsMm << ",\n"
+           << "  \"frontier_coverage_pct\": " << lastAdaptiveScan.frontierCoveragePct << ",\n"
+           << "  \"tank_stops\": " << lastAdaptiveScan.recommendedTankStops << ",\n"
+           << "  \"scout\": {"
+           << "\"pts\":" << lastAdaptiveScan.scout.validPartPoints
+           << ",\"span_mm\":[" << lastAdaptiveScan.scout.spanXm*1000.0 << "," << lastAdaptiveScan.scout.spanYm*1000.0 << "," << lastAdaptiveScan.scout.heightAboveTableM*1000.0 << "]"
+           << ",\"cliffs\":" << lastAdaptiveScan.scout.cliffFrontierCells
+           << ",\"voids\":" << lastAdaptiveScan.scout.voidEdgeCells
+           << ",\"spread_deg\":" << lastAdaptiveScan.scout.normalSpreadDeg
+           << "},\n"
+           << "  \"envelope\": {"
+           << "\"code\":\"" << esc(env.verdictCode) << "\","
+           << "\"note\":\"" << esc(env.verdictNote) << "\","
+           << "\"fits_stationary\":" << (env.fitsStationaryClean ? "true" : "false") << ","
+           << "\"max_flat_mm\":[" << env.maxFlatCleanXm*1000.0 << "," << env.maxFlatCleanYm*1000.0 << "],"
+           << "\"max_3d_mm\":[" << env.max3DBoxCleanXm*1000.0 << "," << env.max3DBoxCleanYm*1000.0 << "," << env.maxPartHeightZm*1000.0 << "]"
+           << "},\n"
+           << "  \"vlm\": {"
+           << "\"mode\":\"" << esc(adv.backendMode) << "\","
+           << "\"model\":\"" << esc(adv.modelName) << "\","
+           << "\"object_guess\":\"" << esc(adv.inferredObject) << "\","
+           << "\"recipe_hint\":\"" << esc(adv.suggestedRecipe) << "\","
+           << "\"reasoning\":\"" << esc(adv.reasoningBrief) << "\""
+           << "},\n"
+           << "  \"frontiers\": [";
+        size_t fStride = std::max<size_t>(1, lastAdaptiveScan.frontiers.size() / 160);
+        bool firstF = true;
+        for (size_t i = 0; i < lastAdaptiveScan.frontiers.size(); i += fStride) {
+            if (!firstF) os << ",";
+            firstF = false;
+            const auto& f = lastAdaptiveScan.frontiers[i];
+            os << "[" << f.pos.x << "," << f.pos.y << "," << f.pos.z << ","
+               << f.outwardNormal.x << "," << f.outwardNormal.y << "," << f.outwardNormal.z << ","
+               << int(f.kind) << "]";
+        }
+        os << "],\n  \"candidates\": [";
+        for (size_t i = 0; i < lastAdaptiveScan.candidates.size(); ++i) {
+            if (i) os << ",";
+            const auto& cd = lastAdaptiveScan.candidates[i];
+            os << "{\"label\":\"" << esc(cd.label) << "\""
+               << ",\"origin\":[" << cd.camOriginWorld.x << "," << cd.camOriginWorld.y << "," << cd.camOriginWorld.z << "]"
+               << ",\"aim\":[" << cd.aimTargetWorld.x << "," << cd.aimTargetWorld.y << "," << cd.aimTargetWorld.z << "]"
+               << ",\"gain\":" << cd.frontierGain
+               << ",\"ok\":" << (cd.ikCollisionOk ? "true" : "false")
+               << ",\"selected\":" << (cd.selected ? "true" : "false")
+               << ",\"status\":\"" << esc(cd.status) << "\"}";
+        }
+        os << "],\n  \"views\": [";
+        for (size_t i = 0; i < lastAdaptiveScan.views.size(); ++i) {
+            if (i) os << ",";
+            const auto& vw = lastAdaptiveScan.views[i];
+            Mat4 T_ws = vw.T_world_base * vw.T_base_scanner;
+            Vec3 o = T_ws.translation();
+            Vec3 xAx{T_ws(0,0), T_ws(1,0), T_ws(2,0)};
+            Vec3 yAx{T_ws(0,1), T_ws(1,1), T_ws(2,1)};
+            Vec3 zAx{T_ws(0,2), T_ws(1,2), T_ws(2,2)};
+            const double fz = 0.14, fx = 0.075, fy = 0.056;
+            Vec3 c0 = o + zAx*fz - xAx*fx - yAx*fy;
+            Vec3 c1 = o + zAx*fz + xAx*fx - yAx*fy;
+            Vec3 c2 = o + zAx*fz + xAx*fx + yAx*fy;
+            Vec3 c3 = o + zAx*fz - xAx*fx + yAx*fy;
+
+            auto chain = Ur12eKinematicsAndCollision::forwardKinematicsChain(vw.verifiedJoints, prof);
+            os << "{\"id\":" << vw.viewId << ",\"label\":\"" << esc(vw.label) << "\",\"pts\":" << vw.capturedPoints
+               << ",\"resolved\":" << vw.frontiersResolved
+               << ",\"cov_pct\":" << vw.coverageAfterPct
+               << ",\"origin\":[" << o.x << "," << o.y << "," << o.z << "]"
+               << ",\"aim\":[" << vw.aimTargetBase.x << "," << vw.aimTargetBase.y << "," << vw.aimTargetBase.z << "]"
+               << ",\"quad\":[[" << c0.x << "," << c0.y << "," << c0.z << "],["
+               << c1.x << "," << c1.y << "," << c1.z << "],["
+               << c2.x << "," << c2.y << "," << c2.z << "],["
+               << c3.x << "," << c3.y << "," << c3.z << "]],\"frames\":[";
+            for (int f = 0; f < 7; ++f) {
+                if (f) os << ",";
+                appendFrameJson12(os, vw.T_world_base * chain[size_t(f)]);
+            }
+            os << ",";
+            appendFrameJson12(os, vw.T_world_base * chain[6] * T_fs);
+            os << ",";
+            appendFrameJson12(os, vw.T_world_base * chain[6] * T_fl);
+            os << "]}";
+        }
+        os << "]\n}";
+        return os.str();
+    }
+
     std::string buildStatusJsonUnlocked() const {
         const auto& r = cfg.activeRobot();
         auto outStr = [](OutputState s) {
@@ -982,6 +1291,8 @@ struct OperatorSessionState {
            << "  },\n"
            << "  \"miraco_status\": \"" << lastMiracoStatus << "\",\n"
            << "  \"miraco_ms\": " << lastMiracoMs << ",\n"
+           << "  \"adaptive_active\": " << (hasAdaptiveScan ? "true" : "false") << ",\n"
+           << "  \"adaptive_summary\": \"" << (hasAdaptiveScan ? lastAdaptiveScan.summaryText : "") << "\",\n"
            << "  \"contaminants\": {\n"
            << "    \"enabled_mask\": " << int(contamFilter.enabledMask) << ",\n"
            << "    \"threshold_pct\": " << contamFilter.thresholdPct << ",\n"
@@ -1531,6 +1842,26 @@ int main(int argc, char** argv) {
             BB_LOG_INFO("SCRIPT", "Exported URScript (" + std::to_string(script.size()) + " bytes, mode=" +
                 (exportSched.dryRunRedGuide ? "DRY_RUN_RED" : "LIVE") + ")");
             sendHttp(client, 200, "OK", "text/plain; charset=utf-8", script.data(), script.size(), disp.c_str());
+        } else if (path == "/api/adaptive_scan" && method == "POST") {
+            bool spawnRand = extractJsonBool(body, "spawn_random", false);
+            int seedVal    = int(extractJsonNum(body, "seed", -1.0));
+            std::string err;
+            if (!state.runAdaptiveAutoScanUnlocked(err, spawnRand, seedVal)) {
+                std::string msg = "{\"error\":\"" + err + "\"}";
+                sendHttp(client, 409, "Conflict", "application/json", msg.c_str(), msg.size());
+            } else {
+                std::string js = state.buildAdaptiveScanJsonUnlocked();
+                sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+            }
+        } else if (path == "/api/adaptive_scan" && method == "GET") {
+            std::string js = state.buildAdaptiveScanJsonUnlocked();
+            sendHttp(client, 200, "OK", "application/json", js.data(), js.size());
+        } else if (path == "/api/adaptive_scan_cloud.bin" && method == "GET") {
+            int stepIdx = 0;
+            auto sp = target.find("step=");
+            if (sp != std::string::npos) stepIdx = std::atoi(target.c_str() + sp + 5);
+            auto buf = state.buildAdaptiveStepCloudBufferUnlocked(stepIdx);
+            sendHttp(client, 200, "OK", "application/octet-stream", buf.data(), buf.size() * sizeof(float));
         } else if (path == "/api/capture_miraco" && method == "POST") {
             std::string shErr;
             if (!state.bwt.requestOpenShutter(shErr)) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Generates a 12-Slide Widescreen (16:9) PowerPoint Presentation (.pptx):
+Generates a 13-Slide Widescreen (16:9) PowerPoint Presentation (.pptx):
   `docs/LaserBot_Computational_Pipeline_Camera_to_IK.pptx`
 
 Target Audience:
@@ -83,7 +83,7 @@ def add_header(slide, tag_text: str, title_text: str, subtitle_text: str = ""):
         rs.font.name = "Segoe UI"
 
 
-def add_footer(slide, slide_num: int, total_slides: int = 12):
+def add_footer(slide, slide_num: int, total_slides: int = 13):
     tb = slide.shapes.add_textbox(Inches(0.55), Inches(7.05), Inches(12.2), Inches(0.35))
     tf = tb.text_frame
     p = tf.paragraphs[0]
@@ -245,7 +245,7 @@ def build_deck(out_path: str, screenshot_path: str) -> None:
     stages = [
         ("STAGE 1", "UVC Hardware", "Z16 Depth + IR\n+ 2000×1500 RGB", ACCENT_BLUE),
         ("STAGE 2", "Back-Project", "(u,v,Z) → (x,y,z)\n+ Cross-Prod Normals", ACCENT_BLUE),
-        ("STAGE 3", "Eye-in-Hand", "T_base_flange ×\nT_flange_scanner", ACCENT_PURP),
+        ("STAGE 3", "Eye-in-Hand &\nAuto-Scan", "T_bf×T_fs + NBV\n1..5 View Fusion", ACCENT_PURP),
         ("STAGE 4", "3D Surfels", "Rust/Grease/Grime\n+ 6-Face Unfolding", ACCENT_AMB),
         ("STAGE 5", "Toolpath Pose", "P + 0.800m * n\n→ Target 4×4 Pose", ACCENT_AMB),
         ("STAGE 6", "6-DOF IK", "8-Branch UR IK\nor Jacobian DLS", ACCENT_GRN),
@@ -347,7 +347,30 @@ def build_deck(out_path: str, screenshot_path: str) -> None:
     set_notes(s5, "Walk left-to-right across the 4 boxes. Students sometimes forget why normals multiply by R instead of T: point out homogeneous 4th coordinate 1 for points vs 0 for vectors!")
 
     # =========================================================================
-    # SLIDE 6: STAGE 4A — CONTAMINANT PHYSICS & DAYLIGHT FALLBACK
+    # SLIDE 6: STAGE 3B — 1-BUTTON ADAPTIVE NEXT-BEST-VIEW (AUTO-SCAN)
+    # =========================================================================
+    s5b = prs.slides.add_slide(blank); set_slide_bg(s5b)
+    add_header(s5b, "STAGE 3B // ACTIVE PERCEPTION", "1-Button Adaptive Auto-Scan: Next-Best-View (NBV) Planning",
+               "How one overhead 'Scout' snapshot automatically chooses 1 to 5 collision-free camera views for any part.")
+    add_card(s5b, 0.55, 1.65, 6.0, 5.1, "Step 1: Overhead Scout & 20 mm Frontier Map", [
+        "Looking straight down from +0.78 m sees a flat plate completely—but misses vertical walls on tall blocks and leaves shadow rims inside deep bolt holes.",
+        "LaserBot bins Scout Pose 0 into a 20 mm height map h(x, y) and measures 4 geometric clues in < 3 ms:",
+        "  • Vertical Cliff Frontiers: neighbor height drop Δz > 45 mm (unseen side walls!).",
+        "  • Interior Void Rims & Normal Spread: empty hole cells surrounded by metal, or bevel spread > 10°.",
+        "  • Frustum Clipping & IR Glare: metal touching FOV edges (±0.54·Z) or >18% IR saturation."
+    ], ACCENT_PURP, "Code: AdaptiveScanPlanner::analyzeScoutCloud()\n      in include/adaptive_scan_planner.hpp")
+
+    add_card(s5b, 6.85, 1.65, 5.9, 5.1, "Step 2: 18-Pose Candidate Dome, VLM Prior & Size Limits", [
+        "Evaluates 12 wall-orbit + 6 oblique viewpoints around ANY shape/yaw (rotated L-casting, drum, channel) via greedy frontier set-cover!",
+        "Optional local Spatial VLM (Qwen2.5-VL-3B via 127.0.0.1:11434) weights occluded azimuths; C++20 IK + 5-capsule gate rejects unsafe poses.",
+        "UR12e @ F800mm Stationary Limits: Flat <= 680×950 mm, 3D Multi-Sided <= 380×420×450 mm (auto-flags Tank Stops if wider!).",
+        "Zero-drift 3.5 mm voxel fusion + interactive HMI [▶ Replay] animates arm & progressive cloud build!"
+    ], ACCENT_BLUE, "P_world = T_world_base * T_base_flange(q_k) * T_flange_scanner * P_cam")
+    add_footer(s5b, 6)
+    set_notes(s5b, "Students love active perception: instead of hardcoding a camera path per part, the robot uses its first Scout image to compute where its own blind spots are, verifies IK + collision for those camera poses, and fuses all views drift-free using forward kinematics!")
+
+    # =========================================================================
+    # SLIDE 7: STAGE 4A — CONTAMINANT PHYSICS & DAYLIGHT FALLBACK
     # =========================================================================
     s6 = prs.slides.add_slide(blank); set_slide_bg(s6)
     add_header(s6, "STAGE 4A // PERCEPTION", "Detecting Rust, Grease & Grime + Surviving Sunlight",
@@ -364,7 +387,7 @@ def build_deck(out_path: str, screenshot_path: str) -> None:
         "Tier 2 (Known-FK 2-Pose RGB Stereo): If valid Z16 < 5%, shift the robot wrist 120 mm sideways (exact baseline from robot encoders!) and run 7×7 ZNCC stereo on the two RGB frames!",
         "Safety Rule: Cap robot speed <= 60 mm/s over RGB-inferred cells."
     ], ACCENT_BLUE, "Code: include/rgb_depth_fallback.hpp")
-    add_footer(s6, 6)
+    add_footer(s6, 7)
     set_notes(s6, "Great real-world robotics lesson: sensors fail outdoors! Because our camera is mounted on a precision robot arm, the arm itself gives us a sub-0.1mm stereo baseline whenever active IR is blinded by the sun.")
 
     # =========================================================================
@@ -386,7 +409,7 @@ def build_deck(out_path: str, screenshot_path: str) -> None:
         "  1. Solid Metal Proof: N.totalCount > 0 (never enters air/holes!).",
         "  2. Coplanar Dot-Product Gate: dot(n_neighbor, n_seed) >= 0.85 (cos 31°)—stops right at 90° corners!"
     ], ACCENT_GRN, "if (n_nbr.dot(n_seed) < 0.85) continue; // Wall-safe!")
-    add_footer(s7, 7)
+    add_footer(s7, 8)
     set_notes(s7, "Notice how a single dot product (dot >= 0.85) solves a tricky 3D manufacturing problem in one line of code!")
 
     # =========================================================================
@@ -408,7 +431,7 @@ def build_deck(out_path: str, screenshot_path: str) -> None:
         "Step B: Point the laser's optical +Z axis straight back at P_surf using Gram-Schmidt cross products (`lookAtOpticalZ`).",
         "Step C: Right-multiply by the inverse of the laser bracket offset to get the exact 4×4 pose the ROBOT WRIST must reach!"
     ], ACCENT_BLUE, "P_laser = P_surf + 0.800 * n_surf\nT_base_laser  = lookAtOpticalZ(P_laser, P_surf, upHint)\nT_base_flange = T_base_laser * inverse(T_flange_laser)")
-    add_footer(s8, 8)
+    add_footer(s8, 9)
     set_notes(s8, "That bottom equation T_base_flange = T_base_laser * inv(T_flange_laser) is the bridge from 3D Computer Vision into Inverse Kinematics!")
 
     # =========================================================================
@@ -429,7 +452,7 @@ def build_deck(out_path: str, screenshot_path: str) -> None:
         "2. Elbow Stretched Flat (q3 = 0): Target beyond |a2| + |a3| = 1.184 m forearm+upper-arm reach.",
         "3. Wrist Alignment (sin(q5) ≈ 0): J4 and J6 axes become collinear—infinite combinations of (q4 + q6) spin violently!"
     ], ACCENT_RED, "Code: inverseKinematicsUrFamily() in\ninclude/ur12_kinematics_collision.hpp")
-    add_footer(s9, 9)
+    add_footer(s9, 10)
     set_notes(s9, "Students love seeing the Law of Cosines and tangent circles turn an intimidating 6-DOF matrix equation into 2x2x2 = 8 geometric choices!")
 
     # =========================================================================
@@ -451,7 +474,7 @@ def build_deck(out_path: str, screenshot_path: str) -> None:
         "Adding a tiny damping constant λ^2 = 10^-3 inside (J J^T + λ^2 I) keeps the matrix smoothly invertible everywhere:",
         "Plus, for spherical-wrist arms (KUKA KR10), we also generate the exact twin wrist branch (q4 + π, -q5, q6 + π) so the path planner has flip-free choices!"
     ], ACCENT_PURP, "Solve:  (J * J^T + λ^2 * I) * y = e\nUpdate: Δq = J^T * y   (clamped to ±0.35 rad/iter)")
-    add_footer(s10, 10)
+    add_footer(s10, 11)
     set_notes(s10, "Compare Analytical vs Numerical IK: Analytical gives all 8 branches instantly for UR arms; Damped Least-Squares works on any arbitrary 6-DOF DH table.")
 
     # =========================================================================
@@ -472,7 +495,7 @@ def build_deck(out_path: str, screenshot_path: str) -> None:
         "5-Capsule Collision Gate: Rejects <15 mm table/part clearance or converging F800mm beam occlusion.",
         "Burn-Free Motion Phases: AIR_RAPID (+45 mm, OFF) → LEAD_IN (-15 mm, OFF) → LASER_CRUISE (ON!) → LEAD_OUT (+15 mm, OFF)."
     ], ACCENT_RED, "Thin 0.8mm Car Sheet Recipe: Stride-3 Skip-Pass (0,3,6,1,4...)")
-    add_footer(s11, 11)
+    add_footer(s11, 12)
     set_notes(s11, "Explain lead-in/lead-out intuitively: just like spray-painting a car door, you start moving your hand BEFORE pulling the trigger and release the trigger BEFORE stopping your hand!")
 
     # =========================================================================
@@ -485,24 +508,25 @@ def build_deck(out_path: str, screenshot_path: str) -> None:
         "Pinhole Z16 + 850nm IR UVC: scanner-bench/miraco_uvc_capture.cpp",
         "4×4 SE(3), Axis-Angle & PLY: robotics-rt/include/math3d.hpp",
         "24-Ring Coded Board & AX=XB: robotics-rt/include/calibration_solver.hpp",
+        "1-Button Adaptive NBV Scan: robotics-rt/include/adaptive_scan_planner.hpp",
         "3D Surfels, Buffer & PCA: robotics-rt/include/segmentation_and_planner.hpp",
         "Solar Glare & ZNCC Stereo: robotics-rt/include/rgb_depth_fallback.hpp",
         "8-Branch UR & Dresspack IK: robotics-rt/include/ur12_kinematics_collision.hpp",
         "Fusion 360 EoAT & Cable Sim: docs/cad/ + tools/sim_cable_dresspack_limits.py"
-    ], ACCENT_BLUE, "Automated Verification: 50 / 50 C++20 Assertions Passing")
+    ], ACCENT_BLUE, "Automated Verification: 56 / 56 C++20 Assertions Passing")
 
-    add_card(s12, 7.00, 1.65, 5.75, 5.1, "Try It Yourself in the `MODULES` Switchboard!", [
+    add_card(s12, 7.00, 1.65, 5.75, 5.1, "Try It Yourself in the `SCAN` & `MODULES` HMI!", [
+        "Click [Auto-Scan] → Watch Gold Scout + Cyan NBV camera frustums adapt from 1 view (flat) to 4–5 views (3D/door).",
         "Click [Bare Minimal] → Strips everything down to raw points + constant-speed raster + greedy IK.",
         "Toggle [Viterbi DP IK] OFF vs. ON → Watch max joint jump drop to 6.8° across beveled edges.",
-        "Toggle [Lead-In/Out+Lift] → Watch cyan accel/decel ramps appear outside the rust boundary.",
         "Toggle [Surface Buffer] → Watch the sky-blue +8 mm halo expand onto solid metal while avoiding bolt holes!"
     ], ACCENT_GRN, "Run in 1 command:\n.\\robotics-rt\\scripts\\build_and_run_windows.ps1 -StartServer")
-    add_footer(s12, 12)
-    set_notes(s12, "Wrap up by showing students they can toggle every single layer ON and OFF live in the browser to build physical intuition!")
+    add_footer(s12, 13)
+    set_notes(s12, "Wrap up by showing students they can trigger [Auto-Scan] and toggle every single layer ON and OFF live in the browser to build physical intuition!")
 
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     prs.save(out_path)
-    print(f"[PPTX] Generated 12-slide widescreen deck ({os.path.getsize(out_path):,} bytes) -> {out_path}")
+    print(f"[PPTX] Generated 13-slide widescreen deck ({os.path.getsize(out_path):,} bytes) -> {out_path}")
 
 
 if __name__ == "__main__":

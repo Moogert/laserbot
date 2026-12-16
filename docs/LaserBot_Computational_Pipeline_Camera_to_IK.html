@@ -4,100 +4,55 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LaserBot Pipeline: Camera Hardware to Inverse Kinematics</title>
-  <style>
-    :root {
-      --bg: #0b1120;
-      --card: #111827;
-      --card-alt: #1e293b;
-      --border: #334155;
-      --fg: #f1f5f9;
-      --muted: #94a3b8;
-      --primary: #38bdf8;
-      --primary-fg: #082f49;
-      --success: #22c55e;
-      --warning: #f59e0b;
-      --error: #ef4444;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      padding: 20px;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--fg);
-      line-height: 1.5;
-    }
-    .deck { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px 22px; }
-    .header-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
-    .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; background: var(--card-alt); color: var(--primary); font-family: monospace; font-size: 12px; font-weight: 600; }
-    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
-    button {
-      cursor: pointer; border: 1px solid var(--border); border-radius: 8px;
-      padding: 7px 14px; font-size: 13px; font-weight: 600;
-      background: var(--card-alt); color: var(--fg); transition: opacity 0.15s;
-    }
-    button.primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
-    button:hover { opacity: 0.9; }
-    button:disabled { opacity: 0.4; cursor: not-allowed; }
-    .progress-track { width: 100%; height: 6px; background: var(--card-alt); border-radius: 999px; overflow: hidden; }
-    .progress-fill { height: 100%; background: var(--primary); transition: width 0.2s ease; }
-    .pill-strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
-    .pill { white-space: nowrap; font-size: 12px; padding: 5px 10px; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin: 16px 0; }
-    .bullet-box { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
-    .bullet-head { font-weight: 700; font-size: 14px; color: var(--fg); margin-bottom: 4px; }
-    .bullet-body { font-size: 13px; color: var(--muted); }
-    .formula-box { background: var(--card-alt); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; }
-    .formula-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--primary); font-weight: 700; margin-bottom: 4px; }
-    .formula-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; overflow-x: auto; white-space: nowrap; color: var(--fg); }
-    .lab-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 12px; }
-    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; font-size: 13px; margin-bottom: 10px; }
-    input[type="range"] { accent-color: var(--primary); cursor: pointer; }
-    canvas { width: 100%; height: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; display: block; }
-    .notes-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--warning); font-weight: 700; margin-bottom: 6px; }
-    .kbd-hint { font-size: 12px; color: var(--muted); text-align: center; }
-  </style>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
 </head>
-<body>
-  <div class="deck">
-    <header class="card header-bar">
-      <div>
-        <div style="display:flex;align-items:center;gap:10px;">
-          <span class="badge">INTRO ROBOTICS → PROD C++20</span>
-          <span id="slideCounter" style="font-family:monospace;font-size:12px;color:var(--muted);">Slide 1 / 12</span>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-3 sm:p-5">
+  <div class="max-w-5xl mx-auto space-y-4">
+    <!-- Top Deck Header & Controls -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2 text-xs font-mono text-[var(--muted-foreground)]">
+          <span class="px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] font-semibold">INTRO ROBOTICS → PROD C++20</span>
+          <span id="slideCounter">Slide 1 / 13</span>
         </div>
-        <h1 style="margin:6px 0 0;font-size:20px;">From Photons to Joint Angles: The LaserBot Computational Pipeline</h1>
+        <h1 id="deckTitle" class="text-base sm:text-lg font-bold truncate mt-1">From Photons to Joint Angles: The LaserBot Pipeline</h1>
       </div>
-      <div class="btn-row">
-        <button id="prevBtn" onclick="stepSlide(-1)">← Prev</button>
-        <button id="nextBtn" class="primary" onclick="stepSlide(1)">Next →</button>
-        <button id="notesBtn" onclick="toggleNotes()">Notes: ON</button>
+      <div class="flex items-center gap-2 flex-wrap">
+        <button id="prevBtn" onclick="stepSlide(-1)" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90">← Prev</button>
+        <button id="nextBtn" onclick="stepSlide(1)" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90">Next →</button>
+        <button id="notesBtn" onclick="toggleNotes()" class="px-3 py-1.5 text-xs font-medium rounded-lg bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] hover:opacity-80">Speaker Notes: ON</button>
       </div>
     </header>
 
-    <div>
-      <div class="progress-track"><div id="progressBar" class="progress-fill" style="width:8.33%"></div></div>
-      <div id="pillStrip" class="pill-strip" style="margin-top:8px;"></div>
+    <!-- Progress Bar & Slide Pills -->
+    <div class="space-y-2">
+      <div class="w-full h-1.5 bg-[var(--card)] border border-[var(--card-border)] rounded-full overflow-hidden">
+        <div id="progressBar" class="h-full bg-[var(--primary)] transition-all duration-200" style="width: 8.33%"></div>
+      </div>
+      <div id="pillStrip" class="flex gap-1.5 overflow-x-auto pb-1 text-xs whitespace-nowrap"></div>
     </div>
 
-    <main id="slideContainer" class="card"></main>
+    <!-- Active Slide Card -->
+    <main id="slideContainer" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-6 space-y-5 min-h-[440px]">
+    </main>
 
-    <section class="card">
-      <div class="lab-top">
-        <span id="labTitle" style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--primary);">Interactive Lab</span>
-        <span id="labReadout" style="font-family:monospace;font-size:12px;color:var(--muted);"></span>
+    <!-- Interactive Sandbox Widget Area (contextual per slide) -->
+    <section id="interactivePanel" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--card-border)] pb-2">
+        <div class="text-xs font-semibold uppercase tracking-wider text-[var(--primary)]" id="labTitle">Interactive Lab</div>
+        <div class="text-xs font-mono text-[var(--muted-foreground)]" id="labReadout">Adjust sliders to inspect live pipeline math</div>
       </div>
-      <div id="labControls" class="controls"></div>
-      <canvas id="labCanvas" width="880" height="240"></canvas>
+      <div id="labControls" class="flex flex-wrap items-center gap-4 text-xs"></div>
+      <div class="w-full overflow-x-auto">
+        <canvas id="labCanvas" width="820" height="230" class="w-full rounded-lg border border-[var(--card-border)]"></canvas>
+      </div>
     </section>
 
-    <aside id="notesPanel" class="card">
-      <div class="notes-title">Chalkboard Intuition &amp; Speaker Notes (1-Semester Intro Robotics Level)</div>
-      <div id="notesBody" style="font-size:14px;color:var(--fg);"></div>
+    <!-- Undergrad Speaker Notes -->
+    <aside id="notesPanel" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 text-xs sm:text-sm space-y-1.5">
+      <div class="font-semibold text-xs uppercase tracking-wider text-[var(--muted-foreground)]">Chalkboard Intuition &amp; Speaker Notes (1-Semester Robotics Level)</div>
+      <p id="notesBody" class="text-[var(--foreground)] leading-relaxed"></p>
     </aside>
-
-    <div class="kbd-hint">Tip: Use keyboard <strong>←</strong> / <strong>→</strong> arrows to step through slides, and drag sliders in the Interactive Lab on each slide.</div>
   </div>
 
   <script>
@@ -106,12 +61,12 @@
         tag: "01 / Architecture",
         title: "System Overview: Scan → Plan → Zap",
         subtitle: "How raw depth pixels become collision-free, constant-velocity 6-DOF robot motion",
-        labMode: "standoff",
-        intuition: "In Intro Robotics, homework problems hand you a target pose T_target and ask for Inverse Kinematics (IK). In a real 2000W laser-cleaning cell, nobody hands you T_target! We discover dirty 3D surfaces with a wrist-mounted scanner, aim an F800mm laser perpendicular to every rust patch at an exact 0.800 m standoff, and sweep smoothly without flipping the robot's wrist.",
+        labMode: "pipeline",
+        intuition: "In Intro Robotics, you usually start with a known target pose T_target and solve Inverse Kinematics (IK). In a real laser-cleaning cell, nobody hands you T_target! We have to discover dirty 3D surfaces with a wrist-mounted scanner, point a 2000W F800mm laser perpendicular to every rust patch at an exact 0.800 m focal standoff, and sweep smoothly without flipping the robot's wrist.",
         bullets: [
           ["1. Sense (Camera Frame {C})", "Revopoint MIRACO projects 850 nm structured IR light and streams 16-bit depth Z16(u,v) + RGB over USB."],
           ["2. Back-Project (2D → 3D)", "Invert the 3×3 pinhole matrix K to lift pixels (u,v,Z) into metric 3D points p_C = (X, Y, Z) in meters."],
-          ["3. Transform ({C} → {B})", "Multiply by Forward Kinematics T_B^E(q) and Eye-in-Hand calibration T_E^C so the part freezes in Robot Base {B}."],
+          ["3. Adaptive Scan ({C} → {B})", "1-button Auto-Scan takes an Overhead Scout shot, plans 0–4 collision-free Next-Best-Views, and fuses via T_B^E(q)·T_E^C."],
           ["4. Segment & Plan", "Unfold 3D surfaces into 6 normal charts (+Z, -X, +Y...), isolate rust/grease, and place 0.800 m standoff poses."],
           ["5. Solve IK & Viterbi DP", "Evaluate all 8 closed-form UR joint branches per waypoint and run Viterbi dynamic programming for zero wrist flips."]
         ],
@@ -152,7 +107,7 @@
         tag: "04 / SE(3) Transformations",
         title: "Eye-in-Hand 4×4 Homogeneous Chain",
         subtitle: "Mapping moving wrist-camera measurements into the stationary Robot Base frame {B}",
-        labMode: "standoff",
+        labMode: "frames",
         intuition: "Why 4×4 matrices instead of 3×3? Because 3D translation isn't linear in ℝ³, so you couldn't chain rotations and translations with a single matrix multiply. Appending a '1' to points [x, y, z, 1]ᵀ and a '0' to direction vectors [nx, ny, nz, 0]ᵀ lets SE(3) matrices handle the entire robot chain cleanly!",
         bullets: [
           ["Four Coordinate Frames", "{B} Robot Base (bolted to pedestal), {E} Tool0 Wrist Flange, {C} Camera Optical Center, {L} Laser Focal TCP."],
@@ -167,7 +122,7 @@
         tag: "05 / Calibration",
         title: "Revopoint 24-Coded-Ring Board & Reference-Free AX = XB",
         subtitle: "Locking T_E^C (0.007 mm) & F800mm Laser TCP without measuring table coordinates",
-        labMode: "standoff",
+        labMode: "frames",
         intuition: "CAD tells us the 6061-T6 EoAT bracket has a 12° toe-in angle, but bolt tolerance of just 0.5° shifts the laser spot by 7 mm at an 800 mm standoff! Using the factory Revopoint 4×6 Near-Mode Calibration Board (24 unique 12-bit binary-arc rings at 220–280 mm), we decode unambiguous target IDs 0..23 even when half the board is clipped at steep wrist tilts—and solve AX = XB with zero ruler measurements on the table!",
         bullets: [
           ["24 Coded Binary-Arc Rings", "12-bit cyclic necklaces + 360° dark-moat gate reject the 15 plain interstitial dots and eliminate 180° flip ambiguity."],
@@ -176,10 +131,25 @@
           ["650 nm 4-Corner TCP Lock", "Jogging the 650 nm red guide dot (2000W CN6.2 hard-locked OFF) onto corner rings {0, 5, 18, 23} at 0.800 m locks T_E^L (0.008 mm)."]
         ],
         formulaTitle: "Park–Martin SO(3) Hand-Eye Loop & Horn Quaternion Alignment",
-        formula: "A_ij X = X B_ij  ⇒  log(R_A) = R_X log(R_B)  &  (R_A - I) t_X = R_X t_B - t_A     [50/50 C++20 Tests Verified]"
+        formula: "A_ij X = X B_ij  ⇒  log(R_A) = R_X log(R_B)  &  (R_A - I) t_X = R_X t_B - t_A     [56/56 C++20 Tests Verified]"
       },
       {
-        tag: "06 / Daylight & Glare",
+        tag: "06 / Adaptive Auto-Scan",
+        title: "1-Button Adaptive Next-Best-View (NBV) Planning",
+        subtitle: "Using one overhead Scout snapshot to automatically adapt camera viewpoints to any object",
+        labMode: "nbv",
+        intuition: "If an operator drops an unknown rusty part onto the table, how many camera angles do we need? One overhead snapshot sees a flat coupon completely—but misses the vertical walls of a 400 mm gearbox housing and clips the edges of a 1.5 m car door! Auto-Scan analyzes a 20 mm height-map of Scout Pose 0 to find blind cliffs, hole rims, and clipped frustum edges, then plans and collision-checks only the extra views that part actually needs.",
+        bullets: [
+          ["Scout Frontier Clues (20 mm Grid)", "Extracts 3D CLIFF_WALL (orange), SHADOW_VOID (magenta), and FOV_CLIP_EDGE (blue) frontiers for any unknown part shape or yaw."],
+          ["18-Pose Dome + Set-Cover + VLM", "Scores 12 orbit + 6 oblique viewpoints (+ optional Qwen2.5-VL-3B semantic prior on :11434) while hard-gating 8-branch IK & 25 mm clearance."],
+          ["UR12e @ F800mm Max Size Limits", "Stationary Flat: 680×950 mm; Stationary 3D Multi-Wall: 380×420×450 mm (auto-triggers Tracked Tank Mosaic on 1.18–1.50 m panels!)."],
+          ["Live 3D Scan-Plan Replay", "Click [Random Part] & [▶ Replay] in the HMI to watch the open-visor arm step through View 0..K and fill blind walls progressively."]
+        ],
+        formulaTitle: "Scout Frontier Gate & Multi-View Metric Surfel Fusion",
+        formula: "Δh_cliff = max_{nbr} (z_cell - z_nbr) > 45 mm   ⇒   p_world = T_W^B · T_B^E(q_k) · T_E^C · p_cam   (3.5 mm Voxel Hash)"
+      },
+      {
+        tag: "07 / Daylight & Glare",
         title: "Field Vision: Two-Tier Noisy-Depth RGB Fallback",
         subtitle: "Surviving shop-bay sunlight (>30,000 lux) and specular chrome/oil reflections",
         labMode: "stereo",
@@ -194,10 +164,10 @@
         formula: "Ẑ(p) = [ ∑_{q∈Ω} G_σs(‖p - q‖) · G_σr(‖I_RGB(p) - I_RGB(q)‖) · Z(q) ] / [ ∑_{q∈Ω} w(p, q) ]"
       },
       {
-        tag: "07 / 3D Surface Charts",
+        tag: "08 / 3D Surface Charts",
         title: "Multi-Sided 3D Surfel Segmentation & Contaminants",
         subtitle: "Unfolding 3D housings (+Z deck, -X front, +Y side) without crushing vertical walls",
-        labMode: "standoff",
+        labMode: "charts",
         intuition: "Early prototypes binned points into a flat (X, Y) floor grid—great for flat plates, fatal for vertical walls where thousands of wall points collapse into a single (X, Y) pixel! v3 classifies each surfel's dominant signed normal into 6 cube-map charts so every wall gets its own distortion-free 2D grid.",
         bullets: [
           ["6 Signed Normal Charts", "Chart 0/1: ±Z (decks), Chart 2/3: ±X (front/back walls), Chart 4/5: ±Y (left/right walls) via argmax(|n_x|, |n_y|, |n_z|)."],
@@ -209,7 +179,7 @@
         formula: "chart(n_B) = argmax_{±X, ±Y, ±Z}(n_B · e_k)     |     C_2×2 = (1/N) ∑ (u_i - ū)(u_i - ū)ᵀ  ⇒  v_sweep = eigvec_max(C)"
       },
       {
-        tag: "08 / Tool Pose Synthesis",
+        tag: "09 / Tool Pose Synthesis",
         title: "Constructing 6-DOF Standoff Poses (0.800 m F800mm)",
         subtitle: "Turning a 3D surface point + normal into a full 3×3 rotation matrix R_target",
         labMode: "standoff",
@@ -224,7 +194,7 @@
         formula: "p_TCP = p_surf + d_standoff · n_surf  (d = 0.800 m)     |     R_TCP = [ x_galvo   (z_beam × x_galvo)   -n_surf ] ∈ SO(3)"
       },
       {
-        tag: "09 / Analytic IK",
+        tag: "10 / Analytic IK",
         title: "Closed-Form 8-Branch Inverse Kinematics (UR12e / UR20)",
         subtitle: "Exact trigonometry in ~3 microseconds—no guessing, no local minima",
         labMode: "ik",
@@ -239,7 +209,7 @@
         formula: "cos(q₃) = (‖p₁₃‖² - a₂² - a₃²) / (2 · a₂ · a₃)   ⇒   q₃ = ±atan2(√(1 - cos²q₃), cos q₃)     [2×2×2 = 8 Exact Branches]"
       },
       {
-        tag: "10 / Numerical IK",
+        tag: "11 / Numerical IK",
         title: "Config-Swappable Robots: Damped Least-Squares Jacobian IK",
         subtitle: "Supporting KUKA KR10, FANUC CRX-10iA/L, and arbitrary 6-DOF DH tables",
         labMode: "ik",
@@ -254,11 +224,11 @@
         formula: "e_6D = [ p_des - p(q) ;  Log_SO3(R_des · R(q)ᵀ) ]     |     q_{k+1} = q_k + J(q_k)ᵀ [ J(q_k) J(q_k)ᵀ + λ² I₆ ]⁻¹ e_6D"
       },
       {
-        tag: "11 / Viterbi Trajectory DP",
+        tag: "12 / Viterbi Trajectory DP",
         title: "Eliminating Mid-Pass Wrist Flips: Viterbi Dynamic Programming",
         subtitle: "Finding the globally smoothest joint sequence across hundreds of 2000W waypoints",
         labMode: "viterbi",
-        intuition: "Suppose Branch #2 works great at Waypoint 1, but hits a cable limit at Waypoint 35 across a 45° bevel. A greedy solver marches blindly on Branch #2 until Waypoint 34, then violently whips the wrist 180° while a 2000W laser is firing—melting a crater into the steel! Viterbi DP looks ahead across ALL waypoints and picks Branch #3 right from Waypoint 1.",
+        intuition: "Suppose Branch #2 works great at Waypoint 1, but hits a cable limit at Waypoint 35 across a 45° bevel. A greedy solver marches blindly on Branch #2 until Waypoint 34, then violently whips the wrist 180° while a 2000W laser is firing—melting a crater into the steel! Viterbi DP looks ahead across ALL waypoints and picks Branch #4 right from Waypoint 1.",
         bullets: [
           ["Trellis Graph Construction", "N waypoints × up to 8 valid IK candidates per waypoint (after pruning collisions and QBH umbilical wrap > 135°)."],
           ["Weighted Joint Transition Cost", "cost(u → v) = ∑ w_j (q_{k,v,j} - q_{k-1,u,j})² — penalizes heavy shoulder/base swings and large wrist jumps."],
@@ -269,7 +239,7 @@
         formula: "V_k(b) = min_{a ∈ Valid(k-1)} [ V_{k-1}(a) + ‖ W^(1/2) (q_{k,b} - q_{k-1,a}) ‖₂² ]     ⇒     Max Bevel Step = 6.83°"
       },
       {
-        tag: "12 / CAD, Dresspack & Safety",
+        tag: "13 / CAD, Dresspack & Safety",
         title: "Bolted EoAT CAD, 3D Cable Dresspack Sim & Fail-Closed QA",
         subtitle: "Why real industrial robotics unites 6061-T6 hardware, fiber bend physics, and 1 kHz interlocks",
         labMode: "standoff",
@@ -278,7 +248,7 @@
           ["29-Body Bolted EoAT (2.40 kg)", "ISO 9409-1-50-4-M6 flange adapter, 2-piece split clamp (no QBH disconnect!), fail-closed torsion-spring blast visor, 0.00 mm³ CAD interference."],
           ["360 mm Retractor & Joint Gates", "4,899-pose 3D cable sim proves fixed clamps fail 86.1% of poses; 360 mm forearm retractor keeps R_min = 193.9 mm with J1 ±165°, J5 [11.5°..137.5°], J6 ±135°."],
           ["Swept Capsules & F800mm Cone", "Wraps arm links, MIRACO housing, and converging 42→16 mm beam cone in 3D capsules; adds 15–18 mm laser-OFF lead-in/out ramps."],
-          ["1 kHz Thermal/Plume Law + QA", "Thin 0.8 mm auto sheet caps power at 35% + 135°C pyrometer cutoff; post-pass re-scan plans surgical touchups (50/50 C++20 assertions passing)."]
+          ["1 kHz Thermal/Plume Law + QA", "Thin 0.8 mm auto sheet caps power at 35% + 135°C pyrometer cutoff; post-pass re-scan plans surgical touchups (56/56 C++20 assertions passing)."]
         ],
         formulaTitle: "Closed-Loop Hardware Interlock Invariant",
         formula: "LASER_GATE = E_STOP_OK ∧ VISOR_CLOSED ∧ FLOW_OK ∧ (v_TCP ≥ v_min) ∧ (T_pyro < 135°C) ∧ ¬DRY_RUN"
@@ -287,12 +257,24 @@
 
     let currentSlide = 0;
     let showNotes = true;
-    const state = { u: 460, zMm: 550, standoffCm: 80, targetX: 0.62, targetY: 0.28, elbowSign: 1, useViterbi: true };
+    const state = {
+      u: 460,
+      zMm: 550,
+      standoffCm: 80,
+      targetX: 0.62,
+      targetY: 0.28,
+      elbowSign: 1,
+      useViterbi: true,
+      nbvPart: 'housing'
+    };
 
     function renderPills() {
       const strip = document.getElementById('pillStrip');
       strip.innerHTML = slides.map((s, idx) => {
-        const cls = idx === currentSlide ? 'pill primary' : 'pill';
+        const active = idx === currentSlide;
+        const cls = active
+          ? 'px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold'
+          : 'px-2.5 py-1 rounded-md bg-[var(--card)] text-[var(--muted-foreground)] border border-[var(--card-border)] hover:text-[var(--foreground)]';
         return `<button onclick="goToSlide(${idx})" class="${cls}">${idx + 1}. ${s.tag.split('/')[1].trim()}</button>`;
       }).join('');
     }
@@ -303,24 +285,28 @@
       document.getElementById('progressBar').style.width = `${((currentSlide + 1) / slides.length) * 100}%`;
       document.getElementById('prevBtn').disabled = currentSlide === 0;
       document.getElementById('nextBtn').disabled = currentSlide === slides.length - 1;
+      document.getElementById('prevBtn').style.opacity = currentSlide === 0 ? '0.45' : '1';
+      document.getElementById('nextBtn').style.opacity = currentSlide === slides.length - 1 ? '0.45' : '1';
 
       const bulletHtml = s.bullets.map(([head, body]) => `
-        <div class="bullet-box">
-          <div class="bullet-head">${head}</div>
-          <div class="bullet-body">${body}</div>
+        <div class="p-3 rounded-lg border border-[var(--card-border)] bg-[var(--background)] space-y-1">
+          <div class="text-xs sm:text-sm font-semibold text-[var(--foreground)]">${head}</div>
+          <div class="text-xs text-[var(--muted-foreground)] leading-relaxed">${body}</div>
         </div>
       `).join('');
 
       document.getElementById('slideContainer').innerHTML = `
-        <div style="border-bottom:1px solid var(--border);padding-bottom:10px;">
-          <div style="font-family:monospace;font-size:12px;color:var(--primary);text-transform:uppercase;">${s.tag}</div>
-          <h2 style="margin:4px 0;font-size:22px;">${s.title}</h2>
-          <div style="font-size:14px;color:var(--muted);">${s.subtitle}</div>
+        <div class="space-y-1 border-b border-[var(--card-border)] pb-3">
+          <div class="text-xs font-mono uppercase tracking-wider text-[var(--primary)]">${s.tag}</div>
+          <h2 class="text-lg sm:text-2xl font-bold text-[var(--foreground)]">${s.title}</h2>
+          <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">${s.subtitle}</p>
         </div>
-        <div class="grid-2">${bulletHtml}</div>
-        <div class="formula-box">
-          <div class="formula-label">${s.formulaTitle}</div>
-          <div class="formula-code">${s.formula}</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          ${bulletHtml}
+        </div>
+        <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--secondary)] space-y-1">
+          <div class="text-xs font-semibold text-[var(--muted-foreground)] uppercase tracking-wider">${s.formulaTitle}</div>
+          <div class="font-mono text-xs sm:text-sm text-[var(--foreground)] overflow-x-auto whitespace-nowrap py-0.5">${s.formula}</div>
         </div>
       `;
 
@@ -337,36 +323,71 @@
       if (mode === 'pinhole' || mode === 'stereo') {
         title.textContent = 'Interactive Pinhole & Active Stereo Simulator';
         ctrl.innerHTML = `
-          <label>Pixel u: <input type="range" min="120" max="520" value="${state.u}" oninput="state.u=+this.value;drawLab()" /></label>
-          <label>Depth Z (mm): <input type="range" min="300" max="1100" value="${state.zMm}" oninput="state.zMm=+this.value;drawLab()" /></label>
+          <label class="flex items-center gap-2">Pixel u:
+            <input type="range" min="120" max="520" value="${state.u}" oninput="state.u=+this.value;drawLab()" class="accent-[var(--primary)]" />
+          </label>
+          <label class="flex items-center gap-2">Depth Z (mm):
+            <input type="range" min="300" max="1100" value="${state.zMm}" oninput="state.zMm=+this.value;drawLab()" class="accent-[var(--primary)]" />
+          </label>
         `;
       } else if (mode === 'ik') {
         title.textContent = 'Interactive Closed-Form IK Branch Explorer (2R Planar Slice of q₂, q₃)';
         ctrl.innerHTML = `
-          <label>Target Reach X (m): <input type="range" min="32" max="92" value="${Math.round(state.targetX * 100)}" oninput="state.targetX=this.value/100;drawLab()" /></label>
-          <label>Target Height Z (m): <input type="range" min="-15" max="60" value="${Math.round(state.targetY * 100)}" oninput="state.targetY=this.value/100;drawLab()" /></label>
-          <button onclick="state.elbowSign*=-1;drawLab()">Toggle Elbow Branch (Up / Down)</button>
+          <label class="flex items-center gap-2">Target Reach X (m):
+            <input type="range" min="32" max="92" value="${Math.round(state.targetX * 100)}" oninput="state.targetX=this.value/100;drawLab()" class="accent-[var(--primary)]" />
+          </label>
+          <label class="flex items-center gap-2">Target Height Z (m):
+            <input type="range" min="-15" max="60" value="${Math.round(state.targetY * 100)}" oninput="state.targetY=this.value/100;drawLab()" class="accent-[var(--primary)]" />
+          </label>
+          <button onclick="state.elbowSign*=-1;drawLab()" class="px-2.5 py-1 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] font-semibold">Toggle Elbow Branch (Up / Down)</button>
         `;
       } else if (mode === 'viterbi') {
         title.textContent = 'Interactive Viterbi Trellis vs. Greedy IK Solver Across a 45° Bevel';
         ctrl.innerHTML = `
-          <button class="${state.useViterbi ? 'primary' : ''}" onclick="state.useViterbi=true;setupLabControls('viterbi');drawLab()">Viterbi Global DP (Smooth 6.8°)</button>
-          <button class="${!state.useViterbi ? 'primary' : ''}" onclick="state.useViterbi=false;setupLabControls('viterbi');drawLab()">Greedy Local IK (179° Wrist Flip!)</button>
+          <button onclick="state.useViterbi=true;drawLab()" class="px-3 py-1 rounded ${state.useViterbi ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--secondary)] text-[var(--secondary-foreground)]'} font-semibold">Viterbi Global DP (Smooth 6.8°)</button>
+          <button onclick="state.useViterbi=false;drawLab()" class="px-3 py-1 rounded ${!state.useViterbi ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--secondary)] text-[var(--secondary-foreground)]'} font-semibold">Greedy Local IK (179° Wrist Flip!)</button>
         `;
+      } else if (mode === 'nbv') {
+        title.textContent = 'Interactive 1-Button Adaptive Auto-Scan (Next-Best-View Frustum Planner)';
+        const opts = [
+          ['flat', 'Flat Plate (1 View)'],
+          ['bracket', 'Bevel Bracket (3 Views)'],
+          ['housing', 'Tall 3D Housing (4 Views)'],
+          ['door', '1.5 m Car Door (5 Views)']
+        ];
+        ctrl.innerHTML = opts.map(([id, lbl]) => `
+          <button onclick="state.nbvPart='${id}';setupLabControls('nbv');drawLab()" class="px-2.5 py-1 rounded ${state.nbvPart === id ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]'} font-semibold">${lbl}</button>
+        `).join('');
       } else {
-        title.textContent = 'Interactive 0.800 m Focal Standoff & Multi-Sided Housing Visualizer';
+        title.textContent = 'Interactive 0.800 m Focal Standoff & Multi-Sided Frame Visualizer';
         ctrl.innerHTML = `
-          <label>Laser Standoff (cm): <input type="range" min="45" max="105" value="${state.standoffCm}" oninput="state.standoffCm=+this.value;drawLab()" /></label>
-          <span style="color:var(--muted);">(Nominal F800mm focus = 80 cm)</span>
+          <label class="flex items-center gap-2">Laser Standoff (cm):
+            <input type="range" min="45" max="105" value="${state.standoffCm}" oninput="state.standoffCm=+this.value;drawLab()" class="accent-[var(--primary)]" />
+          </label>
+          <span class="text-[var(--muted-foreground)]">(Nominal F800mm focus = 80 cm)</span>
         `;
       }
     }
 
+    function themeColors() {
+      const cs = getComputedStyle(document.documentElement);
+      const fg = cs.getPropertyValue('--foreground').trim() || '#e2e8f0';
+      const muted = cs.getPropertyValue('--muted-foreground').trim() || '#94a3b8';
+      const primary = cs.getPropertyValue('--primary').trim() || '#38bdf8';
+      const border = cs.getPropertyValue('--border').trim() || '#334155';
+      const bg = cs.getPropertyValue('--background').trim() || '#0f172a';
+      const success = cs.getPropertyValue('--success').trim() || '#22c55e';
+      const warning = cs.getPropertyValue('--warning').trim() || '#f59e0b';
+      const error = cs.getPropertyValue('--error').trim() || '#ef4444';
+      return { fg, muted, primary, border, bg, success, warning, error };
+    }
+
     function drawLab() {
       const canvas = document.getElementById('labCanvas');
+      if (!canvas) return;
       const ctx = canvas.getContext('2d');
       const W = canvas.width, H = canvas.height;
-      const c = { fg: '#f1f5f9', muted: '#94a3b8', primary: '#38bdf8', border: '#334155', bg: '#0b1120', success: '#22c55e', warning: '#f59e0b', error: '#ef4444' };
+      const c = themeColors();
       const mode = slides[currentSlide].labMode;
       const readout = document.getElementById('labReadout');
 
@@ -381,31 +402,51 @@
         const X = ((state.u - cx) * Z) / fx;
         const disp = (fx * baselineMm) / state.zMm;
         const sigmaZmm = ((state.zMm * state.zMm) / (fx * baselineMm)) * 0.12;
-        readout.textContent = `u=${state.u}px, Z=${state.zMm}mm ⇒ X_C=${(X*1000).toFixed(1)}mm | Disparity=${disp.toFixed(1)}px | σ_Z=±${sigmaZmm.toFixed(2)}mm`;
+        readout.textContent = `u=${state.u}px, Z=${state.zMm}mm  ⇒  X_C=${(X*1000).toFixed(1)}mm | Disparity=${disp.toFixed(1)}px | σ_Z=±${sigmaZmm.toFixed(2)}mm`;
 
-        const ox = 100, oy = H / 2, imgX = ox + 115;
-        ctx.strokeStyle = c.border; ctx.setLineDash([5, 5]);
-        ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(W - 40, oy); ctx.stroke(); ctx.setLineDash([]);
+        const ox = 90, oy = H / 2;
+        // Optical axis
+        ctx.strokeStyle = c.border;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(W - 40, oy); ctx.stroke();
+        ctx.setLineDash([]);
 
-        ctx.strokeStyle = c.muted; ctx.lineWidth = 2;
+        // Image plane at f
+        const imgX = ox + 110;
+        ctx.strokeStyle = c.muted;
+        ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(imgX, oy - 75); ctx.lineTo(imgX, oy + 75); ctx.stroke();
-        ctx.fillStyle = c.muted; ctx.fillText('Image Plane (f_x)', imgX - 40, oy - 84);
+        ctx.fillStyle = c.muted;
+        ctx.fillText('Image Plane (f_x)', imgX - 35, oy - 84);
 
-        const px = ox + 115 + (state.zMm / 1100) * 580;
-        const py = oy + ((state.u - cx) / 220) * 82;
-        ctx.strokeStyle = c.primary; ctx.lineWidth = 2.5;
+        // 3D Point location
+        const px = ox + 110 + (state.zMm / 1100) * 540;
+        const py = oy + ((state.u - cx) / 220) * 80;
+        const iu = oy + ((state.u - cx) / 220) * (110 / ((px - ox) || 1)) * 80;
+
+        // Ray from pinhole to 3D point
+        ctx.strokeStyle = c.primary;
+        ctx.lineWidth = 2.5;
         ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(px, py); ctx.stroke();
 
-        ctx.fillStyle = c.fg; ctx.beginPath(); ctx.arc(ox, oy, 5, 0, Math.PI * 2); ctx.fill();
-        ctx.fillText('Optical Center {C}', ox - 50, oy + 24);
+        // Pinhole center
+        ctx.fillStyle = c.fg;
+        ctx.beginPath(); ctx.arc(ox, oy, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillText('Optical Center {C}', ox - 45, oy + 24);
 
+        // Pixel hit
         ctx.fillStyle = c.warning;
-        ctx.beginPath(); ctx.arc(imgX, oy + (py - oy) * (115 / (px - ox)), 4.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(imgX, oy + (py - oy) * (110 / (px - ox)), 4.5, 0, Math.PI * 2); ctx.fill();
 
-        ctx.fillStyle = c.success; ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = c.success; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - 40, py - 8); ctx.stroke();
-        ctx.fillStyle = c.fg; ctx.fillText(`p_C = (${X.toFixed(3)}m, 0, ${Z.toFixed(3)}m)`, Math.min(px - 60, W - 250), py - 14);
-        ctx.fillStyle = c.success; ctx.fillText('n_C (toward camera)', Math.min(px - 110, W - 220), py + 22);
+        // 3D Surfel point + normal
+        ctx.fillStyle = c.success;
+        ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = c.success;
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - 38, py - 8); ctx.stroke();
+        ctx.fillStyle = c.fg;
+        ctx.fillText(`p_C = (${X.toFixed(3)}m, 0, ${Z.toFixed(3)}m)`, Math.min(px - 60, W - 240), py - 14);
+        ctx.fillStyle = c.success;
+        ctx.fillText('n_C (toward camera)', Math.min(px - 110, W - 220), py + 22);
       } else if (mode === 'ik') {
         const a2 = 0.612, a3 = 0.572;
         const x = state.targetX, y = state.targetY;
@@ -419,101 +460,215 @@
         const q2Alt = Math.atan2(y, x) - Math.atan2(a3 * Math.sin(q3Alt), a2 + a3 * Math.cos(q3Alt));
 
         readout.textContent = reachable
-          ? `Active (${state.elbowSign > 0 ? 'Elbow-Down' : 'Elbow-Up'}): q₂=${(q2*180/Math.PI).toFixed(1)}°, q₃=${(q3*180/Math.PI).toFixed(1)}° | Twin Branch shown dashed`
-          : `OUT OF REACH (‖p‖=${Math.sqrt(r2).toFixed(2)}m > ${(a2+a3).toFixed(2)}m) — Clamped to workspace boundary`;
+          ? `Active Branch (${state.elbowSign > 0 ? 'Elbow-Down' : 'Elbow-Up'}): q₂=${(q2*180/Math.PI).toFixed(1)}°, q₃=${(q3*180/Math.PI).toFixed(1)}°  |  Twin Branch also shown dashed`
+          : `OUT OF REACH (‖p‖=${Math.sqrt(r2).toFixed(2)}m > ${(a2+a3).toFixed(2)}m) — Clamped to boundary!`;
 
-        const bx = 190, by = H - 45, scale = 170;
-        ctx.fillStyle = c.border; ctx.fillRect(bx - 22, by, 44, 28);
-        ctx.fillStyle = c.muted; ctx.fillText('Base {B}', bx - 26, by + 40);
+        const bx = 180, by = H - 45, scale = 165;
+        // Pedestal
+        ctx.fillStyle = c.border;
+        ctx.fillRect(bx - 22, by, 44, 28);
+        ctx.fillStyle = c.muted;
+        ctx.fillText('Base {B}', bx - 26, by + 40);
 
-        const exAlt = bx + Math.cos(q2Alt) * a2 * scale, eyAlt = by - Math.sin(q2Alt) * a2 * scale;
-        const wxAlt = exAlt + Math.cos(q2Alt + q3Alt) * a3 * scale, wyAlt = eyAlt - Math.sin(q2Alt + q3Alt) * a3 * scale;
-        ctx.strokeStyle = c.muted; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
-        ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(exAlt, eyAlt); ctx.lineTo(wxAlt, wyAlt); ctx.stroke(); ctx.setLineDash([]);
+        // Ghost twin branch
+        const exAlt = bx + Math.cos(q2Alt) * a2 * scale;
+        const eyAlt = by - Math.sin(q2Alt) * a2 * scale;
+        const wxAlt = exAlt + Math.cos(q2Alt + q3Alt) * a3 * scale;
+        const wyAlt = eyAlt - Math.sin(q2Alt + q3Alt) * a3 * scale;
+        ctx.strokeStyle = c.muted;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(exAlt, eyAlt); ctx.lineTo(wxAlt, wyAlt); ctx.stroke();
+        ctx.setLineDash([]);
 
-        const ex = bx + Math.cos(q2) * a2 * scale, ey = by - Math.sin(q2) * a2 * scale;
-        const wx = ex + Math.cos(q2 + q3) * a3 * scale, wy = ey - Math.sin(q2 + q3) * a3 * scale;
-        ctx.strokeStyle = c.primary; ctx.lineWidth = 5;
-        ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(ex, ey); ctx.lineTo(wx, wy); ctx.stroke();
+        // Active branch
+        const ex = bx + Math.cos(q2) * a2 * scale;
+        const ey = by - Math.sin(q2) * a2 * scale;
+        const wx = ex + Math.cos(q2 + q3) * a3 * scale;
+        const wy = ey - Math.sin(q2 + q3) * a3 * scale;
+        ctx.strokeStyle = c.primary;
+        ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(ex, ey); lineToDone: ctx.lineTo(wx, wy); ctx.stroke();
 
+        // Joints
         [[bx, by], [ex, ey], [wx, wy]].forEach(([jx, jy], idx) => {
           ctx.fillStyle = idx === 2 ? c.success : c.fg;
           ctx.beginPath(); ctx.arc(jx, jy, 6, 0, Math.PI * 2); ctx.fill();
         });
-        ctx.fillStyle = c.fg; ctx.fillText('Active Branch (Selected)', ex + 12, ey - 8);
-        ctx.fillStyle = c.muted; ctx.fillText('Twin IK Branch (Valid Alternative)', exAlt + 12, eyAlt + 16);
+        ctx.fillStyle = c.fg;
+        ctx.fillText('Active Branch (Selected)', ex + 12, ey - 8);
+        ctx.fillStyle = c.muted;
+        ctx.fillText('Twin IK Branch (Valid Alternative)', exAlt + 12, eyAlt + 16);
       } else if (mode === 'viterbi') {
-        const cols = 8, rows = 4, x0 = 105, xStep = 98, y0 = 42, yStep = 46;
+        const cols = 8;
+        const rows = 4;
+        const x0 = 95, xStep = 92, y0 = 42, yStep = 46;
+        // Node (col=5, row=1) is blocked by QBH cable limit across 45° bevel!
         const blocked = (col, row) => (col >= 5 && row === 1) || (col <= 2 && row === 3);
-        const greedyPath = [1, 1, 1, 1, 1, 3, 3, 3];
-        const viterbiPath = [2, 2, 2, 2, 2, 2, 2, 2];
+        const greedyPath = [1, 1, 1, 1, 1, 3, 3, 3]; // Jumps from branch 1 -> 3 at col 5 (179 deg wrist flip!)
+        const viterbiPath = [2, 2, 2, 2, 2, 2, 2, 2]; // Picks branch 2 from start!
         const activePath = state.useViterbi ? viterbiPath : greedyPath;
 
         readout.textContent = state.useViterbi
-          ? 'Viterbi DP: Looks ahead to Bevel Waypoint 6, picks Branch #3 from Waypoint 1 → Max Joint Step = 6.83° (SAFE)'
+          ? 'Viterbi DP: Looks ahead to Bevel Waypoint 6, selects Branch #3 from Waypoint 1 → Max Joint Step = 6.83° (SAFE)'
           : 'Greedy IK: Starts on Branch #2, hits QBH limit at Waypoint 6, forces 179.4° Wrist Flip while 2000W beam is ON!';
 
+        // Draw edges along active path
         for (let k = 0; k < cols - 1; k++) {
-          const rA = activePath[k], rB = activePath[k + 1], jump = Math.abs(rB - rA) > 0;
-          ctx.strokeStyle = jump ? c.error : c.success; ctx.lineWidth = jump ? 4 : 3.5;
-          ctx.beginPath(); ctx.moveTo(x0 + k * xStep, y0 + rA * yStep); ctx.lineTo(x0 + (k + 1) * xStep, y0 + rB * yStep); ctx.stroke();
-          if (jump) { ctx.fillStyle = c.error; ctx.fillText('179° WRIST FLIP!', x0 + k * xStep - 10, y0 + ((rA + rB) / 2) * yStep); }
+          const rA = activePath[k], rB = activePath[k + 1];
+          const jump = Math.abs(rB - rA) > 0;
+          ctx.strokeStyle = jump ? c.error : c.success;
+          ctx.lineWidth = jump ? 4 : 3.5;
+          ctx.beginPath();
+          ctx.moveTo(x0 + k * xStep, y0 + rA * yStep);
+          ctx.lineTo(x0 + (k + 1) * xStep, y0 + rB * yStep);
+          ctx.stroke();
+          if (jump) {
+            ctx.fillStyle = c.error;
+            ctx.fillText('179° WRIST FLIP!', x0 + k * xStep - 10, y0 + ((rA + rB) / 2) * yStep);
+          }
         }
+
+        // Draw trellis nodes
         for (let k = 0; k < cols; k++) {
-          ctx.fillStyle = c.muted; ctx.fillText(`W${k + 1}`, x0 + k * xStep - 8, H - 10);
+          ctx.fillStyle = c.muted;
+          ctx.fillText(`W${k + 1}`, x0 + k * xStep - 8, H - 10);
           for (let r = 0; r < rows; r++) {
-            const nx = x0 + k * xStep, ny = y0 + r * yStep, isBlk = blocked(k, r), isSel = activePath[k] === r;
+            const nx = x0 + k * xStep, ny = y0 + r * yStep;
+            const isBlk = blocked(k, r);
+            const isSel = activePath[k] === r;
             ctx.fillStyle = isBlk ? c.error : (isSel ? c.primary : c.border);
             ctx.beginPath(); ctx.arc(nx, ny, isSel ? 7 : 5, 0, Math.PI * 2); ctx.fill();
           }
         }
-        for (let r = 0; r < rows; r++) { ctx.fillStyle = c.muted; ctx.fillText(`Branch ${r + 1}`, 16, y0 + r * yStep + 4); }
+        for (let r = 0; r < rows; r++) {
+          ctx.fillStyle = c.muted;
+          ctx.fillText(`Branch ${r + 1}`, 16, y0 + r * yStep + 4);
+        }
+      } else if (mode === 'nbv') {
+        const cx = W / 2, tableY = H - 34;
+        ctx.strokeStyle = c.border; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(40, tableY); ctx.lineTo(W - 40, tableY); ctx.stroke();
+        ctx.fillStyle = c.muted; ctx.fillText('Worktable z = -0.550 m', 48, tableY + 18);
+
+        const drawFrustum = (ox, oy, ax, ay, col, lbl) => {
+          const dx = ax - ox, dy = ay - oy, len = Math.hypot(dx, dy) || 1;
+          const nx = -dy / len, ny = dx / len;
+          const p1x = ox + dx * 0.55 + nx * 28, p1y = oy + dy * 0.55 + ny * 28;
+          const p2x = ox + dx * 0.55 - nx * 28, p2y = oy + dy * 0.55 - ny * 28;
+          ctx.fillStyle = col === c.warning ? 'rgba(245,158,11,0.16)' : 'rgba(56,189,248,0.15)';
+          ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(p1x, p1y); ctx.lineTo(p2x, p2y); ctx.closePath(); ctx.fill();
+          ctx.strokeStyle = col; ctx.lineWidth = 1.8;
+          ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(p1x, p1y); ctx.lineTo(p2x, p2y); ctx.closePath(); ctx.stroke();
+          ctx.fillStyle = col; ctx.beginPath(); ctx.arc(ox, oy, 4.5, 0, Math.PI * 2); ctx.fill();
+          ctx.fillText(lbl, ox - 28, oy - 9);
+        };
+
+        if (state.nbvPart === 'flat') {
+          readout.textContent = 'Regime: 1_SHOT_FLAT  |  Views: 1 (Scout Only)  |  35,188 surfels  |  Zero extra motion → READY';
+          ctx.fillStyle = c.success; ctx.fillRect(cx - 85, tableY - 10, 170, 10);
+          drawFrustum(cx, 36, cx, tableY - 8, c.warning, '0: Scout');
+        } else if (state.nbvPart === 'bracket') {
+          readout.textContent = 'Regime: OBLIQUE_SHADOW_FILL  |  Views: 3 (Scout + ±28° Oblique)  |  Overlap RMS = 0.069 mm → READY';
+          ctx.fillStyle = c.border;
+          ctx.beginPath(); ctx.moveTo(cx - 95, tableY); ctx.lineTo(cx - 30, tableY - 46); ctx.lineTo(cx + 95, tableY - 46); ctx.lineTo(cx + 95, tableY); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = c.error; ctx.fillRect(cx + 22, tableY - 46, 18, 46); // through-hole void
+          drawFrustum(cx, 32, cx, tableY - 25, c.warning, '0: Scout');
+          drawFrustum(cx - 155, 58, cx - 10, tableY - 28, c.primary, '1: -28° Fill');
+          drawFrustum(cx + 155, 58, cx + 25, tableY - 28, c.primary, '2: +28° Fill');
+        } else if (state.nbvPart === 'housing') {
+          readout.textContent = 'Regime: 3D_MULTISIDED_ORBIT  |  Views: 4 (Scout + -X / +Y / -Y Wall Orbit)  |  3 Faces, 125 Wpts → READY';
+          ctx.fillStyle = c.border; ctx.fillRect(cx - 58, tableY - 108, 116, 108);
+          ctx.strokeStyle = c.fg; ctx.strokeRect(cx - 58, tableY - 108, 116, 108);
+          ctx.fillStyle = c.warning; ctx.fillRect(cx - 61, tableY - 92, 5, 72); ctx.fillRect(cx + 56, tableY - 92, 5, 72); ctx.fillRect(cx - 42, tableY - 111, 84, 5);
+          drawFrustum(cx, 26, cx, tableY - 108, c.warning, '0: Scout');
+          drawFrustum(cx - 185, tableY - 76, cx - 58, tableY - 62, c.primary, '1: -X Wall');
+          drawFrustum(cx + 185, tableY - 76, cx + 58, tableY - 62, c.primary, '2: +Y Wall');
+          drawFrustum(cx - 125, 42, cx - 25, tableY - 88, c.primary, '3: -Y Orbit');
+        } else {
+          readout.textContent = 'Regime: WIDE_PANEL_MOSAIC  |  Views: 5 (30% Overlap Sweep)  |  Tank Stops = 3  |  175 Wpts → READY';
+          ctx.fillStyle = c.border; ctx.fillRect(cx - 285, tableY - 22, 570, 22);
+          ctx.fillStyle = c.warning; ctx.fillRect(cx - 270, tableY - 25, 540, 5);
+          drawFrustum(cx, 34, cx, tableY - 22, c.warning, '0: Scout (Clipped!)');
+          [-230, -115, 115, 230].forEach((dx, idx) => {
+            drawFrustum(cx + dx, 44, cx + dx, tableY - 22, c.primary, `NBV #${idx + 1}`);
+          });
+        }
       } else {
+        // Standoff & Converging F800mm Cone + Multi-Sided Housing
         const dCm = state.standoffCm;
         const focusErrMm = Math.abs(dCm - 80) * 10;
         const focused = focusErrMm <= 25;
-        readout.textContent = `Standoff = ${(dCm/100).toFixed(2)}m | Focal Defocus = ${focusErrMm}mm | Status: ${focused ? 'IN F800mm FOCUS WINDOW (2000W Ready)' : 'OUT OF FOCUS (Fluence Drop)'}`;
+        readout.textContent = `Standoff = ${(dCm/100).toFixed(2)}m  |  Focal Defocus = ${focusErrMm}mm  |  Status: ${focused ? 'IN F800mm FOCUS WINDOW (2000W Ready)' : 'OUT OF FOCUS (Fluence Drop / Interlock Warn)'}`;
 
-        const partX = 630, partY = 65, partW = 160, partH = 130;
-        ctx.fillStyle = c.border; ctx.fillRect(partX, partY, partW, partH);
-        ctx.strokeStyle = c.fg; ctx.lineWidth = 2; ctx.strokeRect(partX, partY, partW, partH);
-        ctx.fillStyle = c.fg; ctx.fillText('3D Housing', partX + 40, partY + 68);
+        const partX = 590, partY = 65, partW = 150, partH = 125;
+        // Multi-sided 3D housing (+Z top, -X front)
+        ctx.fillStyle = c.border;
+        ctx.fillRect(partX, partY, partW, partH);
+        ctx.strokeStyle = c.fg;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(partX, partY, partW, partH);
+        ctx.fillStyle = c.fg;
+        ctx.fillText('3D Housing', partX + 35, partY + 65);
         ctx.fillStyle = c.warning;
-        ctx.fillRect(partX - 4, partY + 22, 6, 80);
-        ctx.fillText('-X Wall Rust', partX + 12, partY + 42);
-        ctx.fillRect(partX + 25, partY - 4, 95, 6);
-        ctx.fillText('+Z Deck Rust', partX + 40, partY - 10);
+        ctx.fillRect(partX - 4, partY + 22, 6, 76); // Rust patch on -X vertical wall
+        ctx.fillText('-X Wall Rust', partX + 10, partY + 42);
+        ctx.fillRect(partX + 25, partY - 4, 90, 6); // Rust patch on +Z top deck
+        ctx.fillText('+Z Deck', partX + 42, partY - 10);
 
-        const headX = partX - (dCm * 4.5), headY = partY + 62;
+        // Laser head backed off along -X normal by standoffCm
+        const headX = partX - (dCm * 4.2);
+        const headY = partY + 60;
+
+        // Converging F800mm beam cone (42mm aperture -> 16mm spot at 80cm)
         ctx.fillStyle = focused ? 'rgba(34, 197, 94, 0.22)' : 'rgba(245, 158, 11, 0.22)';
         ctx.beginPath();
-        ctx.moveTo(headX, headY - 22); ctx.lineTo(partX, headY - (focused ? 7 : 18));
-        ctx.lineTo(partX, headY + (focused ? 7 : 18)); ctx.lineTo(headX, headY + 22);
-        ctx.closePath(); ctx.fill();
+        ctx.moveTo(headX, headY - 22);
+        ctx.lineTo(partX, headY - (focused ? 7 : 18));
+        ctx.lineTo(partX, headY + (focused ? 7 : 18));
+        ctx.lineTo(headX, headY + 22);
+        ctx.closePath();
+        ctx.fill();
 
-        ctx.strokeStyle = focused ? c.success : c.warning; ctx.lineWidth = 2;
+        ctx.strokeStyle = focused ? c.success : c.warning;
+        ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(headX, headY - 22); ctx.lineTo(partX, headY - (focused ? 7 : 18));
         ctx.moveTo(headX, headY + 22); ctx.lineTo(partX, headY + (focused ? 7 : 18));
         ctx.stroke();
 
-        ctx.fillStyle = c.primary; ctx.fillRect(headX - 72, headY - 24, 72, 48);
-        ctx.fillStyle = c.bg; ctx.fillText('EoAT+Gun', headX - 66, headY + 4);
-        ctx.fillStyle = c.fg; ctx.fillText(`p_TCP = p_surf + ${(dCm/100).toFixed(2)}m · n_surf`, Math.max(18, headX - 65), headY - 34);
+        // Laser Head + MIRACO Visor Box
+        ctx.fillStyle = c.primary;
+        ctx.fillRect(headX - 68, headY - 24, 68, 48);
+        ctx.fillStyle = c.bg;
+        ctx.fillText('EoAT+Gun', headX - 63, headY + 4);
+        ctx.fillStyle = c.fg;
+        ctx.fillText(`p_TCP = p_surf + ${(dCm/100).toFixed(2)}m · n_surf`, Math.max(18, headX - 65), headY - 34);
       }
     }
 
-    function stepSlide(delta) { currentSlide = Math.max(0, Math.min(slides.length - 1, currentSlide + delta)); renderSlide(); }
-    function goToSlide(idx) { currentSlide = idx; renderSlide(); }
+    function stepSlide(delta) {
+      currentSlide = Math.max(0, Math.min(slides.length - 1, currentSlide + delta));
+      renderSlide();
+    }
+
+    function goToSlide(idx) {
+      currentSlide = idx;
+      renderSlide();
+    }
+
     function toggleNotes() {
       showNotes = !showNotes;
-      document.getElementById('notesBtn').textContent = `Notes: ${showNotes ? 'ON' : 'OFF'}`;
+      document.getElementById('notesBtn').textContent = `Speaker Notes: ${showNotes ? 'ON' : 'OFF'}`;
       document.getElementById('notesPanel').style.display = showNotes ? 'block' : 'none';
     }
+
     window.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowRight' || e.key === 'PageDown') stepSlide(1);
       if (e.key === 'ArrowLeft' || e.key === 'PageUp') stepSlide(-1);
     });
+    window.addEventListener('themechange', drawLab);
+
     renderSlide();
   </script>
 </body>

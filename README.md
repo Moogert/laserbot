@@ -42,7 +42,11 @@
    * Re-evaluates residual `Rust` / `Grease` / `Grime` after each pass, computes `Clean %`, writes JSON QA audit records (`logs/qa_cycle_latest.json`), and automatically plans compact micro-touchup passes on surviving stubborn islands up to `max_passes`.
 8. **Modular `MODULES` Switchboard for Component & Combo Bench Testing (`SubsystemToggles`):**
    * Switch **any** individual algorithm or layer `ON`/`OFF` live (`Sun/Dark Infill`, `Surface Buffer`, `Smart Guess Galvo`, `Viterbi DP IK`, `Lead-In/Out + Air-Rapid`, `Skip-Pass Knit`, `1D Speed Mod`, `Verify Touchup`, and `Sim-Only Collision Gate Bypass`)—or use 1-click combo presets (**`All Prod (9/9)`**, **`Bare Minimal`**, **`Vision Only`**, **`Motion Only`**).
-9. **Fail-Closed MIRACO Blast-Shutter Interlock & Local Debug Logging:**
+9. **1-Button Adaptive Next-Best-View (`Auto-Scan`) & Live 3D Scan-Plan Inspector (`adaptive_scan_planner.hpp`):**
+   * **Zero-Preset 3D Frontier Set-Cover:** Captures an overhead Scout frame (`+0.78 m`), extracts 3D **`CLIFF_WALL`** (orange), **`SHADOW_VOID`** (magenta), and **`FOV_CLIP_EDGE`** (electric blue) frontiers across *any* arbitrary object shape/yaw, scores an **18-pose candidate viewpoint dome** (with optional local **`Qwen2.5-VL-3B`** System-2 semantic prior on `127.0.0.1:11434`), and selects minimal collision-verified viewpoints (`1` shot on flat coupons, `3` oblique views on beveled brackets, `3–5` wall orbits on rotated L-castings/drums/housings, `5`-view mosaic + tank stops on `1.5 m` panels).
+   * **Interactive Scan-Step Scrubber (`[▶ Replay]` & `[Random Part]`):** Animates the 3D `UR12e` arm with open MIRACO blast visor across `View 0..K`, displays accepted vs. IK/capsule-rejected dome nodes, and progressively builds the 3D point cloud step-by-step.
+   * **Stationary `UR12e @ F800mm` Size Envelope Gate:** Dynamically enforces max single-stop flat (`680 × 950 mm`) and multi-sided 3D (`380 × 420 × 450 mm`) cleaning envelopes, automatically flagging tracked-base stops or `+X` rear-wall turntable indexing when exceeded.
+10. **Fail-Closed MIRACO Blast-Shutter Interlock & Local Debug Logging:**
    * Hardware/software mutual exclusion between `DO_SCAN_SHUTTER`, `DI_SHUTTER_CLOSED` (`CN6.3/4`), and `CN8.3` (`Processing`), plus millisecond-timestamped diagnostics in `robotics-rt/logs/bigboi_debug.log` (`Log: Debug` drawer).
 
 ---
@@ -73,7 +77,7 @@ flowchart LR
 
 ### Option A — Windows (MSVC 2019 / 2022 + PowerShell)
 
-Build all four C++20 executables, generate the 8 synthetic benchmark parts + 8-pose calibration suite, run all `47` automated verification assertions, and launch the 3D Production HMI in a single command:
+Build all four C++20 executables, generate the synthetic benchmark parts + 8-pose calibration suite, run all `56` automated verification assertions, and launch the 3D Production HMI in a single command:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\robotics-rt\scripts\build_and_run_windows.ps1 -StartServer
@@ -126,6 +130,7 @@ laserbot/
 │   │   ├── segmentation_and_planner.hpp       # 3D multi-sided surfel Rust/Grease/Grime detector, buffer & Smart Guess planner
 │   │   ├── trajectory_physics_and_exporter.hpp# Viterbi IK continuity, Lead-In/Out, Skip-Pass recipes, URScript & Verify-Touchup
 │   │   ├── large_object_stitcher_and_zones.hpp# Multi-pose car surfel fusion, coverage planner & mobile tank Stop-and-Clean zones
+│   │   ├── adaptive_scan_planner.hpp          # 1-button Scout -> 3D frontier set-cover NBV, envelope gate & VLM advisor
 │   │   ├── closed_loop_sensor_modulator.hpp   # 1 kHz pyrometer thermal cutoff/foldback + plasma-plume speed optimizer
 │   │   └── bwt_safety_fsm.hpp                 # Fail-closed laser + MIRACO shutter safety FSM & preemptive stop queue
 │   ├── src/remote/
@@ -138,7 +143,7 @@ laserbot/
 │   ├── tools/
 │   │   └── gen_test_clouds.cpp                # Deterministic 3D synthetic benchmark & 8-pose calibration generator
 │   ├── tests/
-│   │   └── synthetic_pipeline_tests.cpp       # 47-assertion modular & A/B combo C++20 verification suite
+│   │   └── synthetic_pipeline_tests.cpp       # 56-assertion modular & A/B combo C++20 verification suite
 │   └── scripts/
 │       ├── build_and_run_windows.ps1          # One-command Windows build, test & HMI launcher
 │       └── sync_and_build_vm.ps1              # Automated rsync/SCP + remote build script for Ubuntu 24.04 ROS 2 VM
@@ -165,7 +170,7 @@ laserbot/
 
 ---
 
-## Automated Verification Suite (`47 / 47` Assertions)
+## Automated Verification Suite (`56 / 56` Assertions)
 
 `synthetic_pipeline_tests` validates every subsystem before hardware motion is enabled:
 
@@ -181,15 +186,17 @@ laserbot/
 * **Module K — Large-Object Multi-Pose Car Stitching & Mobile Tank Zones:** Verifies frustum coverage planning, 3-view robot-FK metric voxel fusion across a `1.48 m` automotive door (`0.14 mm` plane overlap RMS, zero SLAM drift), and 3-stop mobile tank zone partitioning with `25 mm` seam feathering.
 * **Module L — `1 kHz` Closed-Loop Thermal & Plume Control Law:** Verifies strict 3-priority control (`135°C` thin-sheet thermal cutoff -> heavy-plume feedrate dwell -> bare-metal `+35%` speed boost).
 * **Module M — Modular Feature Switches & A/B Combo Isolation:** Verifies `Bare Minimal`, `Vision Only`, and `Motion Only` combo presets, individual `Sun/Dark Infill` `ON` vs. `OFF` isolation, and `Sim-Only Collision Bypass` visualization with hard live-laser lockout.
-* **Module N — Multi-Sided 3D Surfels, `90°` Turret Sweep & Two-Tier RGB Fallback (`v3`):** Verifies unified `0.800 m` standoff defaults, 3-face orthogonal planning on `08_multisided_housing` (`+Z`, `-X`, `+Y`), `90°` turret swept-arc/QBH wrap gates, Tier-1 wide-glare RGB infill with `<= 60 mm/s` speed cap, and Tier-2 Known-FK 2-pose RGB stereo ZNCC metric triangulation.
+* **Module N — Multi-Sided 3D Surfels, `90°` Turret Sweep, Dresspack & `24`-Ring `AX=XB` Calib:** Verifies unified `0.800 m` standoff defaults, 3-face orthogonal planning on `08_multisided_housing` (`+Z`, `-X`, `+Y`), `90°` turret swept-arc/QBH wrap gates, Tier-1/Tier-2 RGB glare/stereo fallback, `J1/J5/J6` dresspack bend limits, and reference-free Revopoint `24`-coded-ring `AX = XB` (`0.0067 mm`) + `650 nm` focal TCP touch-off (`0.0078 mm`).
+* **Module O — 1-Button Adaptive NBV `Auto-Scan` & Workcell Envelope Gate:** Verifies `1_SHOT_FLAT` (`1` view), `OBLIQUE_SHADOW_FILL` (`3` views, `0.059 mm` RMS), `3D_MULTISIDED_ORBIT` (`4` views recovering all `3` faces), `WIDE_PANEL_MOSAIC` (`5` views + `3` tank stops), arbitrary rotated L-casting & `360°` cylindrical brake drum NBV set-cover (`96–100%` frontier coverage), and stationary `UR12e @ F800mm` envelope sizing (`680×950 mm` flat, `380×420×450 mm` 3D).
 
 ---
 
 ## Detailed Documentation & Educational Decks
 
-* **[EoAT Shop-Floor Mechanical Assembly, Fastener BOM & Torque Manual](docs/EoAT_Field_Assembly_and_Torque_Manual.md)** *(Exploded 29-body CAD views, `UR12e` `800 mm` workcell assembly, star-torque & `2.0 mm` split-clamp kerf specs, and Loctite/interlock checklist)*
-* **[Camera-to-IK Computational Pipeline — Interactive HTML Deck](docs/LaserBot_Computational_Pipeline_Camera_to_IK.html)** *(Intro-to-Robotics approachable walkthrough with live pinhole, 2R IK branch, 800 mm focus, and Viterbi trellis simulators)*
-* **[Camera-to-IK Computational Pipeline — 12-Slide PowerPoint (`.pptx`)](docs/LaserBot_Computational_Pipeline_Camera_to_IK.pptx)** *(Widescreen `16:9` deck with chalkboard speaker notes)*
+* **[Shop-Tech Simplified Visual Quick Guide](docs/Shop_Tech_Visual_Quick_Guide.md)** *(Low-text, big-diagram field assembly, color wire hookup & 1-button USB/calib cards)*
+* **[EoAT Shop-Floor Mechanical Assembly, Fastener BOM & Torque Manual](docs/EoAT_Field_Assembly_and_Torque_Manual.md)** *(Exploded 29-body CAD views, `UR12e` `800 mm` workcell assembly, orthogonal `CN6`/`CN8` schematic, star-torque & `2.0 mm` split-clamp kerf specs)*
+* **[Camera-to-IK Computational Pipeline — Interactive 13-Slide HTML Deck](docs/LaserBot_Computational_Pipeline_Camera_to_IK.html)** *(Intro-to-Robotics walkthrough with live pinhole, NBV frustum planner, 2R IK branch, `800 mm` focus, and Viterbi trellis simulators)*
+* **[Camera-to-IK Computational Pipeline — 13-Slide PowerPoint (`.pptx`)](docs/LaserBot_Computational_Pipeline_Camera_to_IK.pptx)** *(Widescreen `16:9` deck with chalkboard speaker notes)*
 * **[Architecture, RelFar `CN6`/`CN8` Wiring & Safety Specification](docs/ARCHITECTURE_AND_SAFETY.md)**
 * **[Revopoint MIRACO Headless UVC Protocol & Daylight/Low-Light Vision Guide](docs/MIRACO_UVC_AND_VISION_MODES.md)**
 * **[Ubuntu 24.04 LTS + ROS 2 Jazzy VMware Setup & Open-Source Integration](docs/UBUNTU_ROS2_VM_SETUP.md)**

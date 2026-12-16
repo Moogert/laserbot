@@ -4,6 +4,7 @@
 #include "../include/segmentation_and_planner.hpp"
 #include "../include/trajectory_physics_and_exporter.hpp"
 #include "../include/large_object_stitcher_and_zones.hpp"
+#include "../include/adaptive_scan_planner.hpp"
 #include "../include/closed_loop_sensor_modulator.hpp"
 #include "../include/bwt_safety_fsm.hpp"
 #include <cstdio>
@@ -993,6 +994,98 @@ int main(int argc, char** argv) {
                   "locked=" + std::to_string(lockedCnt) + "/24, exact_24_codes=" + std::to_string(exactCodebookMatch) +
                   ", pitch_err=" + std::to_string(pitchErrMm) + "mm");
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // MODULE O: 1-Button Adaptive Next-Best-View (NBV) Auto-Scan Across 4 Object Regimes
+    // -------------------------------------------------------------------------
+    std::printf("\n--- [Module O] 1-Button Adaptive Next-Best-View Auto-Scan ---\n");
+    {
+        CellConfig scCfg = CellConfig::defaults();
+
+        // 1. Compact Flat Plate (01_flat_coupon) -> SingleShotComplete (1 Scout view & done, zero wasted motion!)
+        std::vector<PlyVertexRGBA> gtFlat;
+        loadBinaryPly(testDataDir + "/01_flat_coupon/01_flat_coupon_ground_truth_base.ply", gtFlat);
+        AdaptiveScanReport adFlat = AdaptiveScanPlanner::runAdaptiveAutoScan(gtFlat, scCfg, {0.58, 0.0, -0.54});
+        check(adFlat.regime == AdaptiveScanRegime::SingleShotComplete &&
+              adFlat.views.size() == 1 && adFlat.allViewsKinematicsOk && adFlat.fusedWorldCloud.size() > 2500,
+              "Adaptive Scan: Flat Plate -> 1-Shot Complete",
+              adFlat.summaryText);
+
+        // 2. Stepped Bevel + Bolt-Hole Bracket (02_stepped_bracket) -> ObliqueShadowFill (3 angled shadow-fill views!)
+        std::vector<PlyVertexRGBA> gtBrk;
+        loadBinaryPly(testDataDir + "/02_stepped_bracket/02_stepped_bracket_ground_truth_base.ply", gtBrk);
+        AdaptiveScanReport adBrk = AdaptiveScanPlanner::runAdaptiveAutoScan(gtBrk, scCfg, {0.65, -0.22, -0.43});
+        check(adBrk.regime == AdaptiveScanRegime::ObliqueShadowFill &&
+              adBrk.views.size() == 3 && adBrk.allViewsKinematicsOk && adBrk.overlapRmsMm < 0.35,
+              "Adaptive Scan: Bevel/Hole Bracket -> 3-View Oblique",
+              adBrk.summaryText + ", rms=" + std::to_string(adBrk.overlapRmsMm) + "mm");
+
+        // 3. Tall 3D Multi-Sided Housing (08_multisided_housing):
+        //    Overhead Scout Pose 0 ONLY sees +Z top deck (vertical -X and +Y walls are 90-deg invisible to overhead Scout!),
+        //    detects 400mm tall cliff frontiers -> orbits side views -> recovers all 3 faces (+Z, -X, +Y)!
+        std::vector<PlyVertexRGBA> gtBox;
+        loadBinaryPly(testDataDir + "/08_multisided_housing/08_multisided_housing_ground_truth_base.ply", gtBox);
+        AdaptiveScanReport adBox = AdaptiveScanPlanner::runAdaptiveAutoScan(gtBox, scCfg, {0.76, -0.34, -0.27});
+        PlanningReport pBox = SurfaceSegmentationAndPlanner::runPipeline(
+            adBox.fusedWorldCloud, scCfg.T_flange_scanner().rigidInverse(),
+            scCfg.T_flange_scanner(), scCfg.T_flange_laser(), -0.55, 0.025, 0.015, 0.800, scCfg.activeRobot(), true);
+        check(adBox.regime == AdaptiveScanRegime::MultiSided3DOrbit &&
+              adBox.views.size() >= 3 && adBox.allViewsKinematicsOk &&
+              pBox.detectedFaceCount == 3 && pBox.allWaypointsApproved,
+              "Adaptive Scan: Tall 3D Housing -> 4-View Wall Orbit",
+              adBox.summaryText + " -> faces=" + std::to_string(pBox.detectedFaceCount) +
+              ", wpts=" + std::to_string(pBox.approvedWaypoints));
+
+        // 4. Oversized 1.50m Car Door -> Scout detects +/-Y frustum clipping -> WidePanelMosaic + 3 Tank Stops!
+        std::string cDir = testDataDir + "/07_car_door_3view";
+        std::vector<MultiViewCapture> cViews(3);
+        Mat4 calFs = scCfg.T_flange_scanner();
+        for (int v = 0; v < 3; ++v) {
+            char pb[64], jb[64];
+            std::snprintf(pb, sizeof(pb), "/view_%02d.ply", v);
+            std::snprintf(jb, sizeof(jb), "/view_%02d_pose.json", v);
+            std::string meta = readFileStr(cDir + jb);
+            cViews[size_t(v)].T_world_base  = parseJsonMat4(meta, "T_world_base");
+            cViews[size_t(v)].T_base_flange = parseJsonMat4(meta, "T_base_flange");
+            if (v == 0) calFs = parseJsonMat4(meta, "T_flange_scanner");
+            loadBinaryPly(cDir + pb, cViews[size_t(v)].cloudInScanner);
+        }
+        size_t rawCnt = 0; double rms = 0.0;
+        auto gtDoor = LargeObjectStitcherAndZonePlanner::fuseMultiViewCaptures(cViews, calFs, 0.0035, rawCnt, rms);
+        AdaptiveScanReport adDoor = AdaptiveScanPlanner::runAdaptiveAutoScan(gtDoor, scCfg, {0.62, 0.0, -0.44});
+        check(adDoor.regime == AdaptiveScanRegime::WidePanelMosaic &&
+              adDoor.views.size() >= 4 && adDoor.recommendedTankStops >= 2 && adDoor.fusedWorldCloud.size() > 10000,
+              "Adaptive Scan: Clipped 1.5m Car Door -> Mosaic Sweep",
+              adDoor.summaryText + ", tank_stops=" + std::to_string(adDoor.recommendedTankStops));
+
+        // 5. Arbitrary Unknown Objects (Rotated L-Bracket @ +34deg yaw & 360deg Cylindrical Brake Drum):
+        //    Verifies zero-preset 3D frontier extraction + 18-pose candidate dome set-cover!
+        std::string descL, descCyl;
+        auto gtL   = AdaptiveScanPlanner::generateArbitraryUnknownObject(0, scCfg.tableZM, descL);
+        auto gtCyl = AdaptiveScanPlanner::generateArbitraryUnknownObject(1, scCfg.tableZM, descCyl);
+        AdaptiveScanReport adL   = AdaptiveScanPlanner::runAdaptiveAutoScan(gtL, scCfg, {0.58, -0.11, -0.47});
+        AdaptiveScanReport adCyl = AdaptiveScanPlanner::runAdaptiveAutoScan(gtCyl, scCfg, {0.60, -0.18, -0.47});
+        check(adL.views.size() >= 3 && adL.allViewsKinematicsOk && adL.frontiers.size() >= 10 &&
+              adCyl.views.size() >= 3 && adCyl.allViewsKinematicsOk && adCyl.candidates.size() >= 12,
+              "Arbitrary Unknown Parts (Rotated L-Cast & Drum) NBV",
+              "L_views=" + std::to_string(adL.views.size()) + " (cov=" + std::to_string(int(adL.frontierCoveragePct)) +
+              "%) | Cyl_views=" + std::to_string(adCyl.views.size()) + " (cands=" + std::to_string(adCyl.candidates.size()) + ")");
+
+        // 6. Workcell Physical Size Envelope Checker (Stationary UR12e @ F800mm vs Oversized Rocker Panel)
+        std::string descRocker;
+        auto gtRocker = AdaptiveScanPlanner::generateArbitraryUnknownObject(4, scCfg.tableZM, descRocker);
+        AdaptiveScanReport adRocker = AdaptiveScanPlanner::runAdaptiveAutoScan(gtRocker, scCfg, {0.62, -0.09, -0.47});
+        check(adL.envelope.fitsStationaryClean &&
+              adRocker.envelope.needsTankIndexing &&
+              adRocker.envelope.verdictCode == "TANK_INDEX_REQUIRED" &&
+              adL.envelope.maxFlatCleanYm >= 0.90 && adL.envelope.max3DBoxCleanYm >= 0.38,
+              "Workcell Max Size Envelope Gate (UR12e @ F800mm)",
+              "flatMax=" + std::to_string(int(adL.envelope.maxFlatCleanXm*1000)) + "x" +
+              std::to_string(int(adL.envelope.maxFlatCleanYm*1000)) + "mm, 3dMax=" +
+              std::to_string(int(adL.envelope.max3DBoxCleanXm*1000)) + "x" +
+              std::to_string(int(adL.envelope.max3DBoxCleanYm*1000)) + "x" +
+              std::to_string(int(adL.envelope.maxPartHeightZm*1000)) + "mm | rocker=" + adRocker.envelope.verdictCode);
     }
 
     std::printf("\n================================================================================\n");
