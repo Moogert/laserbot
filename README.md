@@ -187,6 +187,7 @@ laserbot/
 
 ## Detailed Documentation & Educational Decks
 
+* **[EoAT Shop-Floor Mechanical Assembly, Fastener BOM & Torque Manual](docs/EoAT_Field_Assembly_and_Torque_Manual.md)** *(Exploded 29-body CAD views, `UR12e` `800 mm` workcell assembly, star-torque & `2.0 mm` split-clamp kerf specs, and Loctite/interlock checklist)*
 * **[Camera-to-IK Computational Pipeline — Interactive HTML Deck](docs/LaserBot_Computational_Pipeline_Camera_to_IK.html)** *(Intro-to-Robotics approachable walkthrough with live pinhole, 2R IK branch, 800 mm focus, and Viterbi trellis simulators)*
 * **[Camera-to-IK Computational Pipeline — 12-Slide PowerPoint (`.pptx`)](docs/LaserBot_Computational_Pipeline_Camera_to_IK.pptx)** *(Widescreen `16:9` deck with chalkboard speaker notes)*
 * **[Architecture, RelFar `CN6`/`CN8` Wiring & Safety Specification](docs/ARCHITECTURE_AND_SAFETY.md)**

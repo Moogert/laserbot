@@ -15,6 +15,14 @@
     "max_scan_speed_mms": 20000.000,
     "head_mass_kg": 0.960
   },
+  "eoat_payload_fusion_cad": {
+    "cad_archive": "docs/cad/LaserBot_EoAT_Master_Assembly.f3d",
+    "machined_6061_hardware_mass_kg": 1.071,
+    "miraco_scanner_mass_kg": 0.365,
+    "total_wrist_payload_kg": 2.396,
+    "cog_tool0_m": [0.0325, -0.0112, 0.0359],
+    "inertia_tool0_kg_m2": [0.02341, 0.01541, 0.02439]
+  },
   "calibrated_transforms": {
     "T_flange_scanner_ur_pose": [0.06507, -0.08497, 0.04201, 0.13966, -0.21831, 0.05212],
     "T_flange_laser_ur_pose": [0.00000, 0.07500, 0.11000, 0.00000, 0.00000, 0.00000]
