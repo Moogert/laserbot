@@ -90,13 +90,16 @@ struct SubsystemToggles {
 struct CellConfig {
     std::string activeRobotId = "ur12e";
     double tableZM = -0.55;
+    bool turret90Mode = false;        // false = Co-Pointing 12-deg toe-in (default); true = 90-deg side-turret scanner mount
+    double plumePurgeDelayMs = 220.0; // Mandatory 150-300ms post-zap fume purge delay before opening MIRACO blast visor
     LaserHeadSpec laser;
-    std::array<double, 6> flangeToScannerUr = { 0.065, -0.085, 0.042, 0.1396, -0.2182, 0.0524 };
-    std::array<double, 6> flangeToLaserUr   = { 0.000,  0.075, 0.110, 0.0,    0.0,    0.0    };
+    std::array<double, 6> flangeToScannerUr         = { 0.065, -0.085, 0.042, 0.1396, -0.2182, 0.0524 };
+    std::array<double, 6> flangeToScannerTurret90Ur = { 0.085, -0.065, 0.055, 0.0000,  1.5708, 0.0000 };
+    std::array<double, 6> flangeToLaserUr           = { 0.000,  0.075, 0.110, 0.0,     0.0,    0.0    };
     std::map<std::string, RobotProfile> robots;
 
     Mat4 T_flange_scanner() const {
-        const auto& u = flangeToScannerUr;
+        const auto& u = turret90Mode ? flangeToScannerTurret90Ur : flangeToScannerUr;
         return Mat4::fromUrPose(u[0], u[1], u[2], u[3], u[4], u[5]);
     }
     Mat4 T_flange_laser() const {
@@ -181,8 +184,21 @@ struct CellConfig {
             }
         };
 
+        auto readBool = [&](const std::string& src, const std::string& k, bool& out) {
+            size_t p = src.find("\"" + k + "\"");
+            if (p == std::string::npos) return;
+            size_t c = src.find(':', p);
+            if (c != std::string::npos) {
+                std::string tail = src.substr(c + 1, 12);
+                if (tail.find("true") != std::string::npos) out = true;
+                else if (tail.find("false") != std::string::npos) out = false;
+            }
+        };
+
         readStr(txt, "active_robot_id", cfg.activeRobotId);
         readNum(txt, "table_z_m", cfg.tableZM);
+        readBool(txt, "turret_90_mode", cfg.turret90Mode);
+        readNum(txt, "plume_purge_delay_ms", cfg.plumePurgeDelayMs);
         readStr(txt, "model", cfg.laser.model);
         readNum(txt, "focal_standoff_m", cfg.laser.focalStandoffM);
         readNum(txt, "max_scan_speed_mms", cfg.laser.maxScanSpeedMms);
@@ -246,6 +262,8 @@ struct CellConfig {
         };
         os << "{\n"
            << "  \"active_robot_id\": \"" << activeRobotId << "\",\n"
+           << "  \"turret_90_mode\": " << (turret90Mode ? "true" : "false") << ",\n"
+           << "  \"plume_purge_delay_ms\": " << std::fixed << std::setprecision(1) << plumePurgeDelayMs << ",\n"
            << "  \"cell_geometry\": {\n"
            << "    \"table_z_m\": " << std::fixed << std::setprecision(4) << tableZM << ",\n"
            << "    \"min_table_clearance_m\": 0.015,\n"

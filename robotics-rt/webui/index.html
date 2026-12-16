@@ -175,6 +175,7 @@
         </div>
         <select id="scene-select" onchange="onTargetChanged()">
           <option value="06_grease_grime_housing">06_housing (Rust+Grease+Grime)</option>
+          <option value="08_multisided_housing">08_multisided (3D Top + 2 Walls)</option>
           <option value="07_car_door_z1">07_car_door (1.5m Stitched · Stop 2)</option>
           <option value="07_car_door_z0">07_car_door (1.5m Stitched · Stop 1)</option>
           <option value="07_car_door_z2">07_car_door (1.5m Stitched · Stop 3)</option>
@@ -1200,7 +1201,9 @@ async function syncAll() {
       const pv = waypoints[i-1].surface;
       let segCol = [0.24, 0.35, 0.50]; // AIR_RAPID retract bridge
       if (w.phase === 2 && waypoints[i-1].phase === 2 && w.exec_pass === waypoints[i-1].exec_pass) {
-        segCol = w.red_guide ? [1.0, 0.28, 0.82] : [0.20, 0.95, 0.42]; // LASER_CRUISE
+        if (w.red_guide) segCol = [1.0, 0.28, 0.82];
+        else if (w.rgb_infill) segCol = [1.0, 0.72, 0.14]; // RGB-Fallback Infilled (<= 60mm/s speed cap)
+        else segCol = [0.20, 0.95, 0.42]; // Nominal LASER_CRUISE
       } else if (w.exec_pass === waypoints[i-1].exec_pass && (w.phase === 1 || w.phase === 2 || w.phase === 3)) {
         segCol = [0.18, 0.78, 0.98]; // LEAD_IN / LEAD_OUT ramp (Laser OFF)
       }

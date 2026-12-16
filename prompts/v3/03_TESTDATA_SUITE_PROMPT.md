@@ -1,0 +1,10 @@
+Update the synthetic `.ply` benchmark suite (`robotics-rt/tools/gen_test_clouds.cpp` and companion Python generators) so every scene uses the unified **`0.800 m` (`F800mm`)** laser focal standoff above the **`z = -0.550 m`** pedestal worktable and outputs `{<scene>_ground_truth_base.ply, <scene>_scanner.ply, <scene>_capture_pose.json}`:
+
+1. **`01_flat_coupon`:** `300 mm × 200 mm` steel plate at `(0.58, 0.0, -0.54)` with a `100 mm × 80 mm` central rust patch (`RGB: 165, 65, 40`).
+2. **`02_stepped_bracket`:** `400 mm × 300 mm × 150 mm` stepped bracket (`z = -0.40 m` top deck) with a `45°` bevel, two `25 mm`-radius through-holes, and a rust patch spanning both faces.
+3. **`03_curved_panel`:** `800 mm × 550 mm` doubly-curved dome (`z_peak = -0.38 m`) with exact analytical partial-derivative normals and a `600 mm × 350 mm` diagonal coating swath.
+4. **`04_deep_pocket` (`04a_pocket_safe` & `04b_collision_trap`):** Recessed floor (`z = -0.50 m`) inside `350 mm` walls (`z = -0.15 m`), central `300 mm` dividing rib, raycast MIRACO occlusion shadows, and a `60°` gusset IK/collision trap.
+5. **`05_calib_8pose`:** 8-viewpoint Eye-in-Hand calibration board with 4 asymmetric raised fiducial bosses (`25, 35, 45, 55 mm`) and ground-truth `T_flange_scanner` & `T_flange_laser` (`0.800 m`).
+6. **`06_grease_grime_housing`:** Gearbox housing flange with simultaneous `Rust`, `Grease` (with faint outer oil halo), `Grime`, and a `50 mm` machined bearing bore.
+7. **`07_car_door_3view`:** 3 overlapping MIRACO views of a `1.50 m` curved automotive door panel for multi-view surfel fusion and 3-stop mobile tank zone partitioning.
+8. **`08_multisided_housing` (New):** Multi-sided 3D cast-iron gearbox housing (`320 mm × 320 mm × 260 mm`) with contaminants on the horizontal top deck (`z = -0.29 m`) AND two perpendicular vertical side walls (`-X` front wall and `-Y` side wall) to verify full 3D surfel patch clustering, orthogonal `0.800 m` standoff toolpaths on vertical faces, and `90°` turret sweep clearance.

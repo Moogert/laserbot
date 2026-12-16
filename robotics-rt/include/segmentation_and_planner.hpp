@@ -1,6 +1,7 @@
 #pragma once
 #include "math3d.hpp"
 #include "ur12_kinematics_collision.hpp"
+#include "rgb_depth_fallback.hpp"
 #include <vector>
 #include <string>
 #include <unordered_map>
@@ -90,6 +91,7 @@ struct LaserWaypoint {
     UrJoints verifiedJoints{};
     double contaminantSeverity = 0.6;
     std::vector<UrJoints> safeBranches;
+    bool isRgbInfilled = false;
 };
 
 struct PlanningReport {
@@ -101,10 +103,12 @@ struct PlanningReport {
     size_t greaseClassPoints= 0;
     size_t grimeClassPoints = 0;
     size_t bufferCellsAdded = 0;
+    int detectedFaceCount   = 0;   // Number of distinct 3D surface faces (+Z, -Z, +X, -X, +Y, -Y) with active passes
     int passCount = 0;
     size_t candidateWaypoints = 0;
     size_t voidMaskedWaypoints = 0;
     size_t approvedWaypoints = 0;
+    size_t rgbInfilledWaypoints = 0;
     size_t simBypassedFaults = 0;  // Count of collision/occlusion faults visualized when collisionGate == false
     bool simBenchBypassActive = false;
     bool allWaypointsApproved = false;
@@ -126,24 +130,50 @@ struct PlanningReport {
 
 class SurfaceSegmentationAndPlanner {
 public:
+    // 3D Multi-Sided Surfel Chart Key: separates +Z top/bevels (0), -Z overhangs (1), +X (2), -X (3), +Y (4), -Y (5) walls!
     struct GridKey {
-        int ix, iy;
-        bool operator==(const GridKey& o) const { return ix == o.ix && iy == o.iy; }
+        int face = 0;
+        int ix   = 0;
+        int iy   = 0;
+        bool operator==(const GridKey& o) const { return face == o.face && ix == o.ix && iy == o.iy; }
     };
     struct GridHash {
         size_t operator()(const GridKey& k) const {
-            return (size_t(uint32_t(k.ix)) << 32) ^ size_t(uint32_t(k.iy));
+            size_t h = (size_t(uint32_t(k.ix)) << 32) ^ size_t(uint32_t(k.iy));
+            return h ^ (size_t(uint32_t(k.face)) * 2654435761ULL);
         }
     };
+
+    static inline GridKey makeSurfelKey(const Vec3& p, const Vec3& n, double cellM,
+                                        double* uOut = nullptr, double* vOut = nullptr)
+    {
+        int face = 0;
+        double u = p.x, v = p.y;
+        if (n.z >= 0.45) {
+            face = 0; u = p.x; v = p.y;
+        } else if (n.z <= -0.45) {
+            face = 1; u = p.x; v = -p.y;
+        } else if (std::fabs(n.x) >= std::fabs(n.y)) {
+            if (n.x >= 0.0) { face = 2; u =  p.y; v = p.z; }
+            else            { face = 3; u = -p.y; v = p.z; }
+        } else {
+            if (n.y >= 0.0) { face = 4; u = -p.x; v = p.z; }
+            else            { face = 5; u =  p.x; v = p.z; }
+        }
+        if (uOut) *uOut = u;
+        if (vOut) *vOut = v;
+        return GridKey{face, int(std::floor(u / cellM)), int(std::floor(v / cellM))};
+    }
 
     struct CellData {
         Vec3 sumPos{0, 0, 0};
         Vec3 sumNorm{0, 0, 0};
+        double sumR = 0.0, sumG = 0.0, sumB = 0.0;
         int targetCount = 0;     // Core contaminant hits
         int rustHits    = 0;
         int greaseHits  = 0;
         int grimeHits   = 0;
-        int totalCount  = 0;     // All solid non-table surface points in this 5mm cell (proves solid metal support!)
+        int totalCount  = 0;     // All solid non-table surface points in this 5mm surfel (proves solid metal support!)
         bool isBuffer   = false; // Added by surface-constrained buffer dilation
         bool synthesizedFromSparse = false;
     };
@@ -375,7 +405,8 @@ public:
         PerceptionDomain requestedDomain = PerceptionDomain::AutoAdaptive,
         const ContaminantFilterConfig& filter = ContaminantFilterConfig{},
         std::vector<uint8_t>* perPointClassOut = nullptr,
-        const SubsystemToggles& toggles = SubsystemToggles{})
+        const SubsystemToggles& toggles = SubsystemToggles{},
+        bool turret90Mode = false)
     {
         PlanningReport rep;
         rep.simBenchBypassActive = !toggles.collisionGate;
@@ -472,11 +503,14 @@ public:
                 continue;
             }
 
-            // Record every solid part cell in surfaceGrid so buffer dilation ONLY expands onto real metal (never into holes!)
-            GridKey gk{int(std::floor(p.x / kCellM)), int(std::floor(p.y / kCellM))};
+            // Record every solid part surfel in 3D multi-sided surfaceGrid (top decks, bevels, and vertical walls separated!)
+            GridKey gk = makeSurfelKey(p, n, kCellM);
             auto& cell = surfaceGrid[gk];
             cell.sumPos  = cell.sumPos + p;
             cell.sumNorm = cell.sumNorm + n;
+            cell.sumR   += double(v.r);
+            cell.sumG   += double(v.g);
+            cell.sumB   += double(v.b);
             cell.totalCount++;
 
             uint8_t cls = classifyContaminantPoint(
@@ -515,12 +549,18 @@ public:
         }
         rep.activeBoundZ = (rawHitCount > 0) ? (sumTargetZ / double(rawHitCount)) : (tableZ + 0.08);
 
-        // Apply Moddable Boundary Gate to points & populate per-cell contaminant counts
+        // Apply Moddable Boundary Gate to points & populate per-face chart bounds & per-surfel contaminant counts
         double minTx = 1e9, maxTx = -1e9, minTy = 1e9, maxTy = -1e9;
+        std::array<double, 6> faceMinU, faceMaxU, faceMinV, faceMaxV;
+        std::array<bool, 6> faceActive{};
+        faceMinU.fill(1e9); faceMaxU.fill(-1e9);
+        faceMinV.fill(1e9); faceMaxV.fill(-1e9);
+
         for (size_t i = 0; i < scannerCloud.size(); ++i) {
             uint8_t cls = rawPointClass[i];
             if (cls == CONTAM_NONE) continue;
             const Vec3& p = basePos[i];
+            const Vec3& n = baseNorm[i];
             bool insideBox = (p.x >= rep.activeBoundMinX && p.x <= rep.activeBoundMaxX &&
                               p.y >= rep.activeBoundMinY && p.y <= rep.activeBoundMaxY);
             if (!insideBox) {
@@ -535,7 +575,14 @@ public:
             minTx = std::min(minTx, p.x); maxTx = std::max(maxTx, p.x);
             minTy = std::min(minTy, p.y); maxTy = std::max(maxTy, p.y);
 
-            GridKey gk{int(std::floor(p.x / kCellM)), int(std::floor(p.y / kCellM))};
+            double cu = 0.0, cv = 0.0;
+            GridKey gk = makeSurfelKey(p, n, kCellM, &cu, &cv);
+            faceActive[size_t(gk.face)] = true;
+            faceMinU[size_t(gk.face)] = std::min(faceMinU[size_t(gk.face)], cu);
+            faceMaxU[size_t(gk.face)] = std::max(faceMaxU[size_t(gk.face)], cu);
+            faceMinV[size_t(gk.face)] = std::min(faceMinV[size_t(gk.face)], cv);
+            faceMaxV[size_t(gk.face)] = std::max(faceMaxV[size_t(gk.face)], cv);
+
             auto& cell = surfaceGrid[gk];
             cell.targetCount++;
             if (cls == CONTAM_RUST)   cell.rustHits++;
@@ -548,62 +595,106 @@ public:
             return rep;
         }
 
-        // 2b. Daylight Mixed-Domain Sparse-Depth + RGB Completion (can be switched OFF via toggles.domainInfill)
+        // 2b. Two-Tier Field Daylight / Solar-Washout Sparse-Z + Edge-Aware RGB Completion (per 3D face)
         if (toggles.domainInfill &&
             (activeDom == PerceptionDomain::MixedSparseDepthRgb || activeDom == PerceptionDomain::RgbOnlyMetricPrior)) {
-            int ixMin = int(std::floor(minTx / kCellM)), ixMax = int(std::floor(maxTx / kCellM));
-            int iyMin = int(std::floor(minTy / kCellM)), iyMax = int(std::floor(maxTy / kCellM));
             std::vector<std::pair<GridKey, CellData>> infilled;
 
-            for (int ix = ixMin + 1; ix <= ixMax - 1; ++ix) {
-                for (int iy = iyMin + 1; iy <= iyMax - 1; ++iy) {
-                    GridKey gk{ix, iy};
-                    auto curIt = surfaceGrid.find(gk);
-                    if (curIt != surfaceGrid.end() && curIt->second.targetCount > 0) continue;
+            for (int f = 0; f < 6; ++f) {
+                if (!faceActive[size_t(f)]) continue;
+                int iuMin = int(std::floor(faceMinU[size_t(f)] / kCellM));
+                int iuMax = int(std::floor(faceMaxU[size_t(f)] / kCellM));
+                int ivMin = int(std::floor(faceMinV[size_t(f)] / kCellM));
+                int ivMax = int(std::floor(faceMaxV[size_t(f)] / kCellM));
 
-                    auto hasTarget = [&](int x, int y) {
-                        auto it = surfaceGrid.find({x, y});
-                        return it != surfaceGrid.end() && it->second.targetCount > 0 && !it->second.synthesizedFromSparse;
-                    };
-                    if (!((hasTarget(ix - 1, iy) && hasTarget(ix + 1, iy)) ||
-                          (hasTarget(ix, iy - 1) && hasTarget(ix, iy + 1)))) continue;
+                // Tier 1a: Immediate structured-IR speckle dropout bridge (preserves >=25mm bolt holes)
+                for (int ix = iuMin + 1; ix <= iuMax - 1; ++ix) {
+                    for (int iy = ivMin + 1; iy <= ivMax - 1; ++iy) {
+                        GridKey gk{f, ix, iy};
+                        auto curIt = surfaceGrid.find(gk);
+                        if (curIt != surfaceGrid.end() && curIt->second.targetCount > 0) continue;
 
-                    Vec3 wPos{0, 0, 0}, wNorm{0, 0, 0};
-                    int nbrs = 0;
-                    for (int dx = -1; dx <= 1; ++dx) {
-                        for (int dy = -1; dy <= 1; ++dy) {
-                            if (dx == 0 && dy == 0) continue;
-                            auto nit = surfaceGrid.find({ix + dx, iy + dy});
-                            if (nit != surfaceGrid.end() && nit->second.targetCount > 0 && !nit->second.synthesizedFromSparse) {
-                                wPos  = wPos + (nit->second.sumPos / double(nit->second.totalCount));
-                                wNorm = wNorm + nit->second.sumNorm.normalized();
-                                nbrs++;
+                        auto hasTarget = [&](int x, int y) {
+                            auto it = surfaceGrid.find({f, x, y});
+                            return it != surfaceGrid.end() && it->second.targetCount > 0 && !it->second.synthesizedFromSparse;
+                        };
+                        if (!((hasTarget(ix - 1, iy) && hasTarget(ix + 1, iy)) ||
+                              (hasTarget(ix, iy - 1) && hasTarget(ix, iy + 1)))) continue;
+
+                        Vec3 wPos{0, 0, 0}, wNorm{0, 0, 0};
+                        int nbrs = 0;
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            for (int dy = -1; dy <= 1; ++dy) {
+                                if (dx == 0 && dy == 0) continue;
+                                auto nit = surfaceGrid.find({f, ix + dx, iy + dy});
+                                if (nit != surfaceGrid.end() && nit->second.targetCount > 0 && !nit->second.synthesizedFromSparse) {
+                                    wPos  = wPos + (nit->second.sumPos / double(nit->second.totalCount));
+                                    wNorm = wNorm + nit->second.sumNorm.normalized();
+                                    nbrs++;
+                                }
+                            }
+                        }
+                        if (nbrs >= 4) {
+                            CellData syn;
+                            Vec3 meanP = wPos / double(nbrs);
+                            Vec3 nrm = wNorm.normalized();
+                            double cellCu = (double(ix) + 0.5) * kCellM;
+                            double cellCv = (double(iy) + 0.5) * kCellM;
+                            if (f == 0 && std::fabs(nrm.z) > 0.25) {
+                                double dz = -(nrm.x * (cellCu - meanP.x) + nrm.y * (cellCv - meanP.y)) / nrm.z;
+                                syn.sumPos = Vec3{cellCu, cellCv, meanP.z + dz};
+                            } else {
+                                syn.sumPos = meanP;
+                            }
+                            syn.sumNorm = nrm;
+                            syn.targetCount = 1;
+                            syn.totalCount = 1;
+                            syn.synthesizedFromSparse = true;
+                            infilled.push_back({gk, syn});
+                        }
+                    }
+                }
+                for (const auto& kv : infilled) surfaceGrid[kv.first] = kv.second;
+
+                // Tier 1b: Wide Glare-Spot Edge-Aware Joint-Bilateral RGB-Guided Completion (up to 60mm radius in RgbOnlyMetricPrior!)
+                if (activeDom == PerceptionDomain::RgbOnlyMetricPrior) {
+                    std::vector<RgbGuidedAnchor> anchors;
+                    std::vector<RgbGuidedQuery> queries;
+                    for (int ix = iuMin; ix <= iuMax; ++ix) {
+                        for (int iy = ivMin; iy <= ivMax; ++iy) {
+                            auto it = surfaceGrid.find({f, ix, iy});
+                            if (it != surfaceGrid.end() && it->second.targetCount > 0 && !it->second.synthesizedFromSparse) {
+                                const auto& c = it->second;
+                                double inv = 1.0 / double(std::max(1, c.totalCount));
+                                anchors.push_back(RgbGuidedAnchor{
+                                    ix, iy, c.sumPos * inv, c.sumNorm.normalized(),
+                                    {c.sumR * inv, c.sumG * inv, c.sumB * inv}
+                                });
+                            } else if (it == surfaceGrid.end()) {
+                                queries.push_back(RgbGuidedQuery{
+                                    ix, iy, (double(ix) + 0.5) * kCellM, (double(iy) + 0.5) * kCellM,
+                                    false, {160.0, 70.0, 45.0}
+                                });
                             }
                         }
                     }
-                    if (nbrs >= 4) {
+                    auto recs = RgbDepthFallbackEngine::reconstructEdgeAwareSparseZRgb(anchors, queries, kCellM, 0.060, 32.0);
+                    for (const auto& rc : recs) {
                         CellData syn;
-                        Vec3 meanP = wPos / double(nbrs);
-                        Vec3 nrm = wNorm.normalized();
-                        double cellCx = (double(ix) + 0.5) * kCellM;
-                        double cellCy = (double(iy) + 0.5) * kCellM;
-                        double dz = (std::fabs(nrm.z) > 0.25)
-                            ? (-(nrm.x * (cellCx - meanP.x) + nrm.y * (cellCy - meanP.y)) / nrm.z)
-                            : 0.0;
-                        syn.sumPos  = Vec3{cellCx, cellCy, meanP.z + dz};
-                        syn.sumNorm = nrm;
+                        syn.sumPos  = rc.reconstructedPos;
+                        syn.sumNorm = rc.reconstructedNormal;
                         syn.targetCount = 1;
-                        syn.totalCount = 1;
+                        syn.totalCount  = 1;
                         syn.synthesizedFromSparse = true;
-                        infilled.push_back({gk, syn});
+                        surfaceGrid[{f, rc.iu, rc.iv}] = syn;
+                        infilled.push_back({{f, rc.iu, rc.iv}, syn});
                     }
                 }
             }
-            for (const auto& kv : infilled) surfaceGrid[kv.first] = kv.second;
             rep.lighting.infilledCells = infilled.size();
         }
 
-        // 2c. Surface-Constrained Buffer Dilation / Erosion (`filter.bufferMm`, switchable via toggles.bufferDilation):
+        // 2c. Surface-Constrained Buffer Dilation / Erosion (`filter.bufferMm`, coplanar dot >= 0.85 within each 3D face!):
         int bufCells = toggles.bufferDilation ? int(std::round(filter.bufferMm / (kCellM * 1000.0))) : 0;
         if (bufCells > 0) {
             std::vector<GridKey> seedKeys;
@@ -618,9 +709,8 @@ public:
                         if (dx == 0 && dy == 0) continue;
                         double dist2 = double(dx * dx + dy * dy) * (kCellM * kCellM);
                         if (dist2 > rMax2) continue;
-                        GridKey nk{sk.ix + dx, sk.iy + dy};
+                        GridKey nk{sk.face, sk.ix + dx, sk.iy + dy};
                         auto it = surfaceGrid.find(nk);
-                        // ONLY dilate onto verified solid coplanar/smooth surface cells (dot >= 0.85 prevents climbing 90-deg walls!)
                         if (it != surfaceGrid.end() && it->second.totalCount > 0 && it->second.targetCount == 0 && !it->second.isBuffer) {
                             const auto& seedCell = surfaceGrid[sk];
                             if (it->second.sumNorm.normalized().dot(seedCell.sumNorm.normalized()) < 0.85) continue;
@@ -631,6 +721,12 @@ public:
                                 rep.bufferCellsAdded++;
                                 minTx = std::min(minTx, cp.x); maxTx = std::max(maxTx, cp.x);
                                 minTy = std::min(minTy, cp.y); maxTy = std::max(maxTy, cp.y);
+                                double bu = 0.0, bv = 0.0;
+                                makeSurfelKey(cp, it->second.sumNorm.normalized(), kCellM, &bu, &bv);
+                                faceMinU[size_t(sk.face)] = std::min(faceMinU[size_t(sk.face)], bu);
+                                faceMaxU[size_t(sk.face)] = std::max(faceMaxU[size_t(sk.face)], bu);
+                                faceMinV[size_t(sk.face)] = std::min(faceMinV[size_t(sk.face)], bv);
+                                faceMaxV[size_t(sk.face)] = std::max(faceMaxV[size_t(sk.face)], bv);
                             }
                         }
                     }
@@ -644,7 +740,7 @@ public:
                 bool nearEdge = false;
                 for (int dx = -ero; dx <= ero && !nearEdge; ++dx) {
                     for (int dy = -ero; dy <= ero; ++dy) {
-                        auto it = surfaceGrid.find({gk.ix + dx, gk.iy + dy});
+                        auto it = surfaceGrid.find({gk.face, gk.ix + dx, gk.iy + dy});
                         if (it == surfaceGrid.end() || it->second.targetCount <= 0) { nearEdge = true; break; }
                     }
                 }
@@ -660,7 +756,7 @@ public:
                 if (rawPointClass[i] != CONTAM_NONE) {
                     (*perPointClassOut)[i] = rawPointClass[i];
                 } else {
-                    GridKey gk{int(std::floor(basePos[i].x / kCellM)), int(std::floor(basePos[i].y / kCellM))};
+                    GridKey gk = makeSurfelKey(basePos[i], baseNorm[i], kCellM);
                     auto it = surfaceGrid.find(gk);
                     if (it != surfaceGrid.end() && it->second.isBuffer) {
                         (*perPointClassOut)[i] = CONTAM_BUFFER;
@@ -680,41 +776,50 @@ public:
         double effectiveStepoverM = hasCreaseOrVoid ? std::min(requestedStepM, 0.020) : requestedStepM;
         rep.effectiveStepoverMm = effectiveStepoverM * 1000.0;
 
-        // 4. Generate Raster Passes with Strict Hole & Occlusion-Shadow Void Gating
+        // 4. Generate Multi-Sided 3D Tangent Raster Passes across all active surface faces (+Z, -Z, +X, -X, +Y, -Y)
         std::vector<LaserWaypoint> candidates;
         int passIdx = 0;
-        bool forwardY = true;
-        for (double x = minTx + 0.005; x <= maxTx + 0.002; x += effectiveStepoverM) {
-            double xc = std::min(x, maxTx - 0.002);
-            std::vector<double> ySamples;
-            for (double y = minTy; y <= maxTy + 1e-6; y += alongStepM) {
-                ySamples.push_back(y);
-            }
-            if (!forwardY) std::reverse(ySamples.begin(), ySamples.end());
-            forwardY = !forwardY;
+        for (int f = 0; f < 6; ++f) {
+            if (!faceActive[size_t(f)]) continue;
+            rep.detectedFaceCount++;
+            double uMin = faceMinU[size_t(f)], uMax = faceMaxU[size_t(f)];
+            double vMin = faceMinV[size_t(f)], vMax = faceMaxV[size_t(f)];
 
-            bool passHasPoints = false;
-            for (double y : ySamples) {
-                rep.candidateWaypoints++;
-                GridKey gk{int(std::floor(xc / kCellM)), int(std::floor(y / kCellM))};
-                auto it = surfaceGrid.find(gk);
-                if (it == surfaceGrid.end() || (it->second.targetCount == 0 && !it->second.isBuffer)) {
-                    rep.voidMaskedWaypoints++;
-                    continue;
+            bool forwardV = true;
+            for (double u = uMin + 0.005; u <= uMax + 0.002; u += effectiveStepoverM) {
+                double uc = std::min(u, uMax - 0.002);
+                std::vector<double> vSamples;
+                for (double v = vMin; v <= vMax + 1e-6; v += alongStepM) {
+                    vSamples.push_back(v);
                 }
-                Vec3 avgPos  = it->second.sumPos / double(std::max(1, it->second.totalCount));
-                Vec3 avgNorm = it->second.sumNorm.normalized();
-                double sev = (it->second.isBuffer && it->second.targetCount == 0)
-                    ? 0.20
-                    : std::clamp(double(it->second.targetCount) / double(std::max(1, it->second.totalCount)), 0.35, 1.0);
-                candidates.push_back({avgPos, avgNorm, passIdx, {}, sev, {}});
-                passHasPoints = true;
+                if (!forwardV) std::reverse(vSamples.begin(), vSamples.end());
+                forwardV = !forwardV;
+
+                bool passHasPoints = false;
+                for (double v : vSamples) {
+                    rep.candidateWaypoints++;
+                    GridKey gk{f, int(std::floor(uc / kCellM)), int(std::floor(v / kCellM))};
+                    auto it = surfaceGrid.find(gk);
+                    if (it == surfaceGrid.end() || (it->second.targetCount == 0 && !it->second.isBuffer)) {
+                        rep.voidMaskedWaypoints++;
+                        continue;
+                    }
+                    Vec3 avgPos  = it->second.sumPos / double(std::max(1, it->second.totalCount));
+                    Vec3 avgNorm = it->second.sumNorm.normalized();
+                    double sev = (it->second.isBuffer && it->second.targetCount == 0)
+                        ? 0.20
+                        : std::clamp(double(it->second.targetCount) / double(std::max(1, it->second.totalCount)), 0.35, 1.0);
+                    bool rgbInfilled = it->second.synthesizedFromSparse;
+                    if (rgbInfilled) rep.rgbInfilledWaypoints++;
+                    candidates.push_back({avgPos, avgNorm, passIdx, {}, sev, {}, rgbInfilled});
+                    passHasPoints = true;
+                }
+                if (passHasPoints) passIdx++;
             }
-            if (passHasPoints) passIdx++;
         }
         rep.passCount = passIdx;
 
-        // 5. Parallel Kinematics, Umbilical Limits, Capsule Collision & Beam-Occlusion Gate
+        // 5. Parallel Kinematics, Umbilical Limits, Capsule Collision, Beam-Occlusion & Optional 90-deg Turret Sweep Gate
         std::vector<IkCollisionVerdict> verdicts(candidates.size());
         #pragma omp parallel for schedule(dynamic)
         for (long long i = 0; i < (long long)candidates.size(); ++i) {
@@ -727,7 +832,8 @@ public:
                 tableZ,
                 UrJoints{{0.0, -1.57, -1.57, -1.57, 1.57, 0.0}},
                 standoffM,
-                prof);
+                prof,
+                turret90Mode);
         }
 
         rep.allWaypointsApproved = !candidates.empty();

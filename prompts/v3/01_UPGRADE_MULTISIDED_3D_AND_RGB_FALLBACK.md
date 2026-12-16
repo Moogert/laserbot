@@ -1,0 +1,17 @@
+Let's upgrade `robotics-rt/` in `Moogert/laserbot` to support true multi-sided 3D parts, unify the `0.800 m` (`F800mm`) standoff across all defaults/generators, support the `90°` turret scanner option, and upgrade the noisy-depth RGB fallback for field conditions:
+
+1. **Unify `0.800 m` (`F800mm`) Standoff & Turret Mode Everywhere:**
+   - Update `defaultFlangeToLaser()` and test comments in `tools/gen_test_clouds.cpp`, default arguments in `ur12_kinematics_collision.hpp` (`standoffM = 0.800`), and `config/cell_config.json` so `0.800 m` is the single source of truth everywhere.
+   - Add `"turret_90_mode": false` to `config/cell_config.json` (`CellConfig`): when `true`, `ur12_kinematics_collision.hpp` must also sweep-check the `90°` `J5`/`J6` wrist rotation arc between Scan pose and `0.800 m` Laser pose against obstacle capsules and QBH umbilical limits.
+
+2. **Upgrade `SurfaceSegmentationAndPlanner` from 2.5D XY Grid to Full Multi-Sided 3D Surfel Patches:**
+   - Replace the 2D `GridKey { int ix, iy; }` hash in `include/segmentation_and_planner.hpp` with a 3D surfel voxel + normal-octant key (`{ int ix, iy, iz, octant; }` at `5 mm` voxel pitch) so top decks, vertical walls, 45° bevels, and multi-sided housings never collide in XY projection.
+   - Cluster connected contaminant surfels into distinct 3D manifold patches via BFS (`dist <= 12 mm` and `dot(n_i, n_j) >= 0.85`).
+   - For each 3D patch, compute its 3×3 PCA tangent frame `(e1, e2, n_patch)` and generate serpentine raster passes along `e1` stepped along `e2` (keeping coplanar buffer dilation constrained to `dot(n_i, n_seed) >= 0.85` so bolt holes and 90° edges remain protected).
+   - Add a multi-sided 3D gearbox housing test scene (`08_multisided_housing`) to `tools/gen_test_clouds.cpp` with contaminants on both the horizontal top deck and two perpendicular vertical side walls, and verify in `synthetic_pipeline_tests.cpp` that all 3 faces get orthogonal `0.800 m` standoff toolpaths and pass UR12e IK + capsule collision checks.
+
+3. **Upgrade Field Noisy-Depth RGB Fallback (`include/rgb_depth_fallback.hpp`):**
+   - Implement a modular two-tier C++ fallback in `PerceptionDomain` for field scenarios where MIRACO `Z16` depth is excessively noisy, sparse, or washed out by sunlight:
+     - **Tier 1 (`PromptDA` / Sparse-Z + RGB Guided Completion):** Add an ONNX Runtime C++ inference hook (`#ifdef BIGBOI_HAS_ONNXRUNTIME`) for `PromptDA-Small` (`2000x1500` RGB + sparse metric `Z16` prompt -> dense metric depth), paired with a zero-dependency C++ edge-aware joint bilateral + multi-scale tangent-plane solver (`radius up to 60 mm`, weighted by RGB color/luminance edges so it fills wide `15 cm` solar glare dropouts without bleeding across part edges or bolt holes).
+     - **Tier 2 (`Known-FK 2-Pose RGB Stereo` when `depthValidPct < 5%`):** Add a calibrated two-view wrist shift (`120 mm` baseline $\Delta T_{\text{base}}^{\text{rgb}}$ from UR12e FK + factory RGB intrinsics `fx=1538.55, fy=1542.355`) using OpenCV `StereoSGBM` (with a pure C++ ZNCC block-matching fallback when OpenCV is absent) to recover metric 3D point clouds purely from RGB frames when active IR is 100% saturated.
+   - Tag waypoints reconstructed via RGB fallback (`isRgbInfilled = true`), display them in the WebGL HMI (`webui/index.html`), and automatically cap TCP cruise speed to `<= 60 mm/s` in `TrajectoryPhysicsEngine` on RGB-infilled segments.

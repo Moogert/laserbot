@@ -8,6 +8,7 @@
   <xacro:arg name="ur_type" default="ur10e"/> <!-- ur10e shares exact 1300mm DH kinematics with ur12e -->
   <xacro:arg name="table_z" default="-0.55"/>
   <xacro:arg name="focus_standoff" default="0.800"/> <!-- RelFar FWH20-DC30A-V4-T F800mm lens -->
+  <xacro:arg name="turret_90_mode" default="false"/> <!-- Optional 90-deg side-turret bracket variant -->
 
   <!-- Official Universal Robots URDF Macro (from ros-jazzy-ur-description) -->
   <xacro:include filename="$(find ur_description)/urdf/ur_macro.xacro"/>

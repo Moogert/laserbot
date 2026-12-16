@@ -1,5 +1,7 @@
 {
   "active_robot_id": "ur12e",
+  "turret_90_mode": false,
+  "plume_purge_delay_ms": 220.0,
   "cell_geometry": {
     "table_z_m": -0.5500,
     "min_table_clearance_m": 0.015,

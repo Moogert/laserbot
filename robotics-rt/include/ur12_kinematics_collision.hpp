@@ -23,6 +23,7 @@ struct IkCollisionVerdict {
     bool umbilicalSafe = false;
     bool collisionFree = false;
     bool beamLineOfSightClear = false;
+    bool turretSweepClear = true;
     double minObstacleClearanceM = 1e9;
     double minTableClearanceM = 1e9;
     UrJoints bestJoints{};
@@ -30,7 +31,7 @@ struct IkCollisionVerdict {
     std::string faultReason;
 
     bool approved() const {
-        return ikReachable && umbilicalSafe && collisionFree && beamLineOfSightClear;
+        return ikReachable && umbilicalSafe && collisionFree && beamLineOfSightClear && turretSweepClear;
     }
 };
 
@@ -249,31 +250,62 @@ public:
         const std::vector<Vec3>& obstacleCloud,
         double tableZ,
         const UrJoints& seedRef = UrJoints{{0.0, -1.57, -1.57, -1.57, 1.57, 0.0}},
-        double standoffM = 1.000,
-        const RobotProfile& prof = RobotProfile{})
+        double standoffM = 0.800,
+        const RobotProfile& prof = RobotProfile{},
+        bool turret90Mode = false)
     {
         IkCollisionVerdict out;
 
         Vec3 laserOrigin = targetPt + surfNormal.normalized() * standoffM;
-        Mat4 T_base_laser = Mat4::lookAtOpticalZ(laserOrigin, targetPt, {1, 0, 0});
+        Vec3 primaryUp = (std::fabs(surfNormal.z) < 0.45) ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+        Mat4 T_base_laser = Mat4::lookAtOpticalZ(laserOrigin, targetPt, primaryUp);
         Mat4 T_base_flange = T_base_laser * T_flange_laser.rigidInverse();
 
         auto sols = inverseKinematicsAnalytical(T_base_flange, prof);
+        std::vector<UrJoints> umbilicalValid;
+        auto filterUmbilical = [&](const std::vector<UrJoints>& cands) {
+            for (const auto& s : cands) {
+                bool wristOk = (std::fabs(s.q[5]) <= prof.wristQ6MaxAbs) &&
+                               (std::fabs(s.q[4]) >= prof.wristQ5Min && std::fabs(s.q[4]) <= prof.wristQ5Max);
+                if (prof.kinematicFamily != "ur") wristOk = (std::fabs(s.q[5]) <= prof.wristQ6MaxAbs);
+                if (wristOk && turret90Mode) {
+                    bool plus90Ok  = (std::fabs(s.q[5] + 0.5 * kPi) <= prof.wristQ6MaxAbs);
+                    bool minus90Ok = (std::fabs(s.q[5] - 0.5 * kPi) <= prof.wristQ6MaxAbs);
+                    wristOk = (plus90Ok || minus90Ok);
+                }
+                if (wristOk) umbilicalValid.push_back(s);
+            }
+        };
+        filterUmbilical(sols);
+
+        // On vertical walls (|n.z| < 0.45), allow axial beam-roll relief around +Z_laser so J5 clears singularity
+        // and J6 stays comfortably untwisted inside the QBH fiber umbilical bend-radius envelope!
+        if (umbilicalValid.empty() && std::fabs(surfNormal.z) < 0.45) {
+            const double rollDegs[9] = {25.0, -25.0, 55.0, -55.0, 90.0, -90.0, 135.0, -135.0, 180.0};
+            for (double rd : rollDegs) {
+                double rad = rd * kPi / 180.0;
+                Mat4 Rz = Mat4::identity();
+                Rz(0,0) = std::cos(rad); Rz(0,1) = -std::sin(rad);
+                Rz(1,0) = std::sin(rad); Rz(1,1) =  std::cos(rad);
+                Mat4 T_bl_roll = T_base_laser * Rz;
+                Mat4 T_bf_roll = T_bl_roll * T_flange_laser.rigidInverse();
+                auto rSols = inverseKinematicsAnalytical(T_bf_roll, prof);
+                if (!rSols.empty()) {
+                    sols.insert(sols.end(), rSols.begin(), rSols.end());
+                    filterUmbilical(rSols);
+                    if (!umbilicalValid.empty()) break;
+                }
+            }
+        }
+
         if (sols.empty()) {
             out.faultReason = "IK_OUT_OF_REACH_OR_SINGULAR";
             return out;
         }
         out.ikReachable = true;
 
-        std::vector<UrJoints> umbilicalValid;
-        for (const auto& s : sols) {
-            bool wristOk = (std::fabs(s.q[5]) <= prof.wristQ6MaxAbs) &&
-                           (std::fabs(s.q[4]) >= prof.wristQ5Min && std::fabs(s.q[4]) <= prof.wristQ5Max);
-            if (prof.kinematicFamily != "ur") wristOk = (std::fabs(s.q[5]) <= prof.wristQ6MaxAbs);
-            if (wristOk) umbilicalValid.push_back(s);
-        }
         if (umbilicalValid.empty()) {
-            out.faultReason = "QBH_FIBER_UMBILICAL_LIMIT";
+            out.faultReason = turret90Mode ? "QBH_TURRET90_WRAP_LIMIT" : "QBH_FIBER_UMBILICAL_LIMIT";
             return out;
         }
         out.umbilicalSafe = true;
@@ -290,7 +322,8 @@ public:
                 double tProj = (obs - pLaserFixed).dot(beamVec) * invLen2;
                 if (tProj > 0.02 && tProj < 0.96) {
                     Vec3 closestOnBeam = pLaserFixed + beamVec * tProj;
-                    double beamRadius = 0.015 + 0.045 * tProj;
+                    // Real F800mm optical cone: wider at galvo exit aperture (~42mm), converging to ~16mm at focal target!
+                    double beamRadius = 0.042 * (1.0 - 0.62 * tProj);
                     if ((obs - closestOnBeam).norm() < beamRadius) {
                         beamBlocked = true;
                         break;
@@ -345,6 +378,32 @@ public:
             if (minObs > bestFallbackObs) bestFallbackObs = minObs;
             if (minObs < 0.015) continue;
 
+            // If 90-deg Side-Turret mode is enabled, sweep-check the 90-deg J6/J5 wrist transition arc!
+            if (turret90Mode) {
+                double dir = (std::fabs(s.q[5] + 0.5 * kPi) <= prof.wristQ6MaxAbs) ? +1.0 : -1.0;
+                bool arcOk = true;
+                for (int step = 1; step <= 4 && arcOk; ++step) {
+                    UrJoints qSweep = s;
+                    qSweep.q[5] = s.q[5] + dir * (0.5 * kPi) * (double(step) / 4.0);
+                    auto swChain = forwardKinematicsChain(qSweep, prof);
+                    Vec3 swFlange = swChain[6].translation();
+                    Vec3 swScan   = (swChain[6] * T_flange_scanner).translation();
+                    Vec3 swLaser  = (swChain[6] * T_flange_laser).translation();
+                    if (std::min(swScan.z, swLaser.z) - 0.065 - tableZ < 0.015) { arcOk = false; break; }
+                    for (const auto& obs : obstacleCloud) {
+                        if (pointSegmentDist(obs, swFlange, swScan) - 0.060 < 0.015 ||
+                            pointSegmentDist(obs, swFlange, swLaser) - 0.065 < 0.015) {
+                            arcOk = false;
+                            break;
+                        }
+                    }
+                }
+                if (!arcOk) {
+                    out.turretSweepClear = false;
+                    continue;
+                }
+            }
+
             // Branch is both table-safe and obstacle-safe!
             if (!beamBlocked) {
                 out.safeBranches.push_back(s);
@@ -368,7 +427,9 @@ public:
             out.bestJoints = fallbackJoints;
             out.minTableClearanceM = bestFallbackTable;
             out.minObstacleClearanceM = (bestFallbackObs > -1e8) ? bestFallbackObs : 0.0;
-            out.faultReason = (bestFallbackTable < 0.015) ? "TABLE_PLANE_COLLISION" : "OBSTACLE_CAPSULE_COLLISION";
+            out.faultReason = !out.turretSweepClear
+                ? "TURRET_90_SWEEP_COLLISION"
+                : ((bestFallbackTable < 0.015) ? "TABLE_PLANE_COLLISION" : "OBSTACLE_CAPSULE_COLLISION");
             return out;
         }
 

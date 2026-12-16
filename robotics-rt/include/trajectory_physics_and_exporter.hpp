@@ -77,6 +77,7 @@ struct ProductionWaypoint {
     WaypointPhase phase    = WaypointPhase::LaserCruise;
     bool laserGateOn       = false; // Hardware CN6.Pin2 (strictly false on AirRapid, LeadIn, LeadOut, and DryRun!)
     bool redGuideOn        = false; // Hardware CN2.Pin8 (650nm red pointer)
+    bool isRgbInfilled     = false; // True when surfel was reconstructed via Tier-1/Tier-2 RGB fallback (caps speed <= 60mm/s!)
     double feedMmS         = 85.0;  // Modulated TCP linear speed
     double severity        = 0.5;   // Local contaminant density [0..1]
     UrJoints verifiedJoints{};
@@ -385,7 +386,7 @@ public:
                 }
                 sched.waypoints.push_back(ProductionWaypoint{
                     rapidInPt, nFirst, pid, int(ordIdx), WaypointPhase::AirRapid,
-                    false, dryRunRedGuide, recipe.rapidSpeedMmS, 0.0,
+                    false, dryRunRedGuide, false, recipe.rapidSpeedMmS, 0.0,
                     firstWp.verifiedJoints, rapidInBranches
                 });
 
@@ -395,7 +396,7 @@ public:
                                              obstacleCloud, tableZ, standoffM, prof, leadInPt, leadInBranches)) {
                     sched.waypoints.push_back(ProductionWaypoint{
                         leadInPt, nFirst, pid, int(ordIdx), WaypointPhase::LeadIn,
-                        false, dryRunRedGuide, recipe.cruiseSpeedMmS, 0.0,
+                        false, dryRunRedGuide, false, recipe.cruiseSpeedMmS, 0.0,
                         leadInBranches.front(), leadInBranches
                     });
                 }
@@ -406,12 +407,16 @@ public:
                 double sev = std::clamp(cwp.contaminantSeverity, 0.0, 1.0);
                 double speedScale = toggles.feedModulation ? (1.15 - 0.33 * sev) : 1.0;
                 double cruiseFeed = std::clamp(recipe.cruiseSpeedMmS * speedScale, 25.0, 250.0);
+                // Enforce mandatory <= 60 mm/s cruise speed cap over RGB-fallback reconstructed surfels!
+                if (cwp.isRgbInfilled) {
+                    cruiseFeed = std::min(cruiseFeed, RgbDepthFallbackEngine::kMaxRgbInfillCruiseMmS);
+                }
                 std::vector<UrJoints> br = cwp.safeBranches.empty()
                     ? std::vector<UrJoints>{cwp.verifiedJoints}
                     : cwp.safeBranches;
                 sched.waypoints.push_back(ProductionWaypoint{
                     cwp.surfacePt, cwp.surfaceNormal.normalized(), pid, int(ordIdx), WaypointPhase::LaserCruise,
-                    !dryRunRedGuide, dryRunRedGuide, cruiseFeed, sev,
+                    !dryRunRedGuide, dryRunRedGuide, cwp.isRgbInfilled, cruiseFeed, sev,
                     cwp.verifiedJoints, br
                 });
             }
@@ -425,7 +430,7 @@ public:
                                              obstacleCloud, tableZ, standoffM, prof, leadOutPt, leadOutBranches)) {
                     sched.waypoints.push_back(ProductionWaypoint{
                         leadOutPt, nLast, pid, int(ordIdx), WaypointPhase::LeadOut,
-                        false, dryRunRedGuide, recipe.cruiseSpeedMmS, 0.0,
+                        false, dryRunRedGuide, false, recipe.cruiseSpeedMmS, 0.0,
                         leadOutBranches.front(), leadOutBranches
                     });
                 }
@@ -441,7 +446,7 @@ public:
                 }
                 sched.waypoints.push_back(ProductionWaypoint{
                     rapidOutPt, nLast, pid, int(ordIdx), WaypointPhase::AirRapid,
-                    false, dryRunRedGuide, recipe.rapidSpeedMmS, 0.0,
+                    false, dryRunRedGuide, false, recipe.rapidSpeedMmS, 0.0,
                     lastWp.verifiedJoints, rapidOutBranches
                 });
             }
@@ -552,9 +557,10 @@ public:
             }
         }
 
-        ss << "\n  # Guaranteed fail-closed shutdown\n";
+        ss << "\n  # Guaranteed fail-closed shutdown + 220ms downdraft fume-purge delay before visor open\n";
         ss << "  set_standard_digital_out(0, False)\n";
         ss << "  set_standard_digital_out(2, False)\n";
+        ss << "  sleep(0.22)\n";
         ss << "end\n";
         return ss.str();
     }

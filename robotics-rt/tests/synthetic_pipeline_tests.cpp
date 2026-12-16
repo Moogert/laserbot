@@ -671,6 +671,135 @@ int main(int argc, char** argv) {
               "bypassed_viz_poses=" + std::to_string(rTrapByp.simBypassedFaults) + ", fault_recorded=" + rTrapByp.firstFaultReason);
     }
 
+    // -------------------------------------------------------------------------
+    // MODULE N: v3 Multi-Sided 3D Surfels, 90-deg Turret Sweep & Two-Tier RGB Fallback
+    // -------------------------------------------------------------------------
+    std::printf("\n--- [Module N] Multi-Sided 3D Housing, 90-deg Turret & Two-Tier RGB Fallback ---\n");
+    {
+        // 1. Unified 0.800m (F800mm) Standoff Across Config & Kinematics Defaults
+        CellConfig defCfg = CellConfig::defaults();
+        Vec3 testPt{0.62, -0.18, -0.45}, testNrm{0.0, 0.0, 1.0};
+        std::vector<Vec3> emptyObs;
+        auto vdDef = Ur12eKinematicsAndCollision::verifyPoseAndClearance(
+            testPt, testNrm, defCfg.T_flange_laser(), defCfg.T_flange_scanner(), emptyObs, -0.55);
+        Mat4 fkLaser = Ur12eKinematicsAndCollision::forwardKinematics(vdDef.bestJoints, defCfg.activeRobot()) * defCfg.T_flange_laser();
+        double actualStandoff = (fkLaser.translation() - testPt).norm();
+        check(std::fabs(defCfg.laser.focalStandoffM - 0.800) < 1e-6 &&
+              std::fabs(actualStandoff - 0.800) < 1e-3 && vdDef.approved(),
+              "Unified 0.800m (F800mm) Standoff Default",
+              "cfg_standoff=0.800m, fk_laser_dist=" + std::to_string(actualStandoff) + "m");
+
+        // 2. Multi-Sided 3D Housing (08_multisided_housing): +Z Top Deck, -X Front Wall, +Y Side Wall!
+        std::string mDir = testDataDir + "/08_multisided_housing";
+        std::string mMeta = readFileStr(mDir + "/08_multisided_housing_capture_pose.json");
+        Mat4 T_bf = parseJsonMat4(mMeta, "T_base_flange");
+        Mat4 T_fs = parseJsonMat4(mMeta, "T_flange_scanner");
+        Mat4 T_fl = parseJsonMat4(mMeta, "T_flange_laser");
+        std::vector<PlyVertexRGBA> mScan;
+        loadBinaryPly(mDir + "/08_multisided_housing_scanner.ply", mScan);
+
+        PlanningReport rMulti = SurfaceSegmentationAndPlanner::runPipeline(
+            mScan, T_bf, T_fs, T_fl, -0.55, 0.025, 0.015, 0.800, RobotProfile{}, true);
+        bool hasTopZ = false, hasFrontNegX = false, hasSidePosY = false;
+        for (const auto& wp : rMulti.trajectory) {
+            if (wp.surfaceNormal.z >  0.85) hasTopZ = true;
+            if (wp.surfaceNormal.x < -0.85) hasFrontNegX = true;
+            if (wp.surfaceNormal.y >  0.85) hasSidePosY = true;
+        }
+        check(rMulti.detectedFaceCount == 3 && hasTopZ && hasFrontNegX && hasSidePosY && rMulti.allWaypointsApproved,
+              "Multi-Sided 3D Surfel Planner (+Z, -X, +Y @ 0.80m)",
+              "faces=" + std::to_string(rMulti.detectedFaceCount) + ", wpts=" +
+              std::to_string(rMulti.approvedWaypoints) + "/" + std::to_string(rMulti.candidateWaypoints) +
+              ", fault=" + rMulti.firstFaultReason);
+
+        // 3. 90-deg Side-Turret Scanner Mount (turret_90_mode = true) Swept-Arc & QBH Wrap Verification
+        CellConfig tCfg = CellConfig::defaults();
+        tCfg.turret90Mode = true;
+        auto vdTurretOk = Ur12eKinematicsAndCollision::verifyPoseAndClearance(
+            testPt, testNrm, tCfg.T_flange_laser(), tCfg.T_flange_scanner(), emptyObs, -0.55,
+            UrJoints{}, 0.800, tCfg.activeRobot(), true);
+        RobotProfile tightQbh = tCfg.activeRobot();
+        tightQbh.wristQ6MaxAbs = 0.60; // Tighter than pi/2 (1.57 rad) -> 90-deg turret rotation MUST fail-closed!
+        auto vdTurretTight = Ur12eKinematicsAndCollision::verifyPoseAndClearance(
+            testPt, testNrm, tCfg.T_flange_laser(), tCfg.T_flange_scanner(), emptyObs, -0.55,
+            UrJoints{}, 0.800, tightQbh, true);
+        check(vdTurretOk.approved() && vdTurretOk.turretSweepClear && !vdTurretTight.approved(),
+              "90-deg Turret Swept-Arc & QBH Wrap Gate",
+              "nominal_turret_ok=1, overtight_q6_rejected=" + vdTurretTight.faultReason);
+
+        // 4. Tier-1 Edge-Aware RGB Fallback Across Wide Solar Glare + Mandatory <= 60 mm/s Speed Cap!
+        std::string fDir = testDataDir + "/01_flat_coupon";
+        std::string fMeta = readFileStr(fDir + "/01_flat_coupon_capture_pose.json");
+        Mat4 fBf = parseJsonMat4(fMeta, "T_base_flange");
+        Mat4 fFs = parseJsonMat4(fMeta, "T_flange_scanner");
+        Mat4 fFl = parseJsonMat4(fMeta, "T_flange_laser");
+        std::vector<PlyVertexRGBA> fOrig, fGlare;
+        loadBinaryPly(fDir + "/01_flat_coupon_scanner.ply", fOrig);
+        Mat4 fBs = fBf * fFs;
+        for (auto v : fOrig) {
+            Vec3 pb = fBs.transformPoint({v.x, v.y, v.z});
+            // Wipe out a wide 50mm-wide interior solar glare band at x in [0.56, 0.60], y in [-0.02, +0.02]!
+            if (pb.x >= 0.560 && pb.x <= 0.600 && pb.y >= -0.020 && pb.y <= 0.020) continue;
+            v.a = 252;
+            fGlare.push_back(v);
+        }
+        PlanningReport rGlare = SurfaceSegmentationAndPlanner::runPipeline(
+            fGlare, fBf, fFs, fFl, -0.55, 0.020, 0.010, 0.800, RobotProfile{}, false,
+            PerceptionDomain::RgbOnlyMetricPrior);
+        ProductionSchedule sGlare = TrajectoryPhysicsEngine::compileSchedule(
+            rGlare, getRecipeById("auto_sheet_08mm"), false, fFl, fFs, rGlare.obstacleCloudSample, -0.55, 0.800, RobotProfile{});
+        bool speedCappedAt60 = (rGlare.rgbInfilledWaypoints > 0);
+        for (const auto& w : sGlare.waypoints) {
+            if (w.isRgbInfilled && w.feedMmS > 60.001) speedCappedAt60 = false;
+        }
+        check(rGlare.lighting.infilledCells > 10 && rGlare.rgbInfilledWaypoints > 0 && speedCappedAt60,
+              "Tier-1 Wide Glare RGB Infill & <=60mm/s Speed Cap",
+              "infilled_surfels=" + std::to_string(rGlare.lighting.infilledCells) +
+              ", capped_wpts=" + std::to_string(rGlare.rgbInfilledWaypoints) + " (<=60mm/s)");
+
+        // 5. Tier-2 Known-FK 2-Pose Calibrated RGB Stereo ZNCC Triangulator (depthValidPct < 5% Total Solar Washout!)
+        const int W = 400, H = 300;
+        MiracoRgbIntrinsics K{};
+        const double baselineM = 0.120; // 120mm UR12e lateral wrist shift
+        const double trueDepthM = 0.640; // Textured rusty steel plane at Z_cam = 0.640m
+        const double fxScaled = K.fx * (double(W) / double(K.width));
+        const double trueDispPx = (fxScaled * baselineM) / trueDepthM; // ~57.7 px
+
+        std::vector<uint8_t> imgL(size_t(W * H * 3), 150), imgR(size_t(W * H * 3), 150);
+        // Bilinearly interpolated pseudo-random rust speckle texture (true non-periodic visual texture!)
+        auto gridHash = [](int gx, int gy) -> double {
+            double h = std::sin(double(gx) * 127.1 + double(gy) * 311.7) * 43758.5453123;
+            return h - std::floor(h);
+        };
+        auto synthTex = [&](double xCont, double yCont, uint8_t& r, uint8_t& g, uint8_t& b) {
+            double sx = xCont * 0.35, sy = yCont * 0.35;
+            int ix = int(std::floor(sx)), iy = int(std::floor(sy));
+            double fx = sx - double(ix), fy = sy - double(iy);
+            double v00 = gridHash(ix, iy),     v10 = gridHash(ix + 1, iy);
+            double v01 = gridHash(ix, iy + 1), v11 = gridHash(ix + 1, iy + 1);
+            double pat = (v00 * (1.0 - fx) + v10 * fx) * (1.0 - fy) + (v01 * (1.0 - fx) + v11 * fx) * fy - 0.5;
+            r = uint8_t(std::clamp(155.0 + 130.0 * pat, 15.0, 245.0));
+            g = uint8_t(std::clamp(78.0  +  90.0 * pat, 12.0, 225.0));
+            b = uint8_t(std::clamp(52.0  +  65.0 * pat, 10.0, 205.0));
+        };
+        for (int v = 0; v < H; ++v) {
+            for (int u = 0; u < W; ++u) {
+                size_t o = size_t(v * W + u) * 3;
+                synthTex(double(u), double(v), imgL[o], imgL[o + 1], imgL[o + 2]);
+                synthTex(double(u) + trueDispPx, double(v), imgR[o], imgR[o + 1], imgR[o + 2]);
+            }
+        }
+        auto stereoPts = RgbDepthFallbackEngine::triangulateKnownFkTwoPoseRgbStereo(
+            imgL, imgR, W, H, K, baselineM, Mat4::identity(), 10, 0.35, 1.10);
+        double maxZErrMm = 0.0;
+        for (const auto& sp : stereoPts) {
+            maxZErrMm = std::max(maxZErrMm, std::fabs(double(sp.z) - trueDepthM) * 1000.0);
+        }
+        check(stereoPts.size() > 120 && maxZErrMm < 4.5,
+              "Tier-2 Known-FK 2-Pose RGB Stereo ZNCC Recovery",
+              "pts=" + std::to_string(stereoPts.size()) + ", max_depth_err=" + std::to_string(maxZErrMm) + "mm (<4.5mm @ 0.64m)");
+    }
+
     std::printf("\n================================================================================\n");
     std::printf("  SUMMARY: %d / %d modular assertions PASSED\n", passedTests, totalTests);
     std::printf("================================================================================\n");

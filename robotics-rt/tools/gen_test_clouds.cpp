@@ -17,8 +17,8 @@ static Mat4 defaultFlangeToScanner() {
 }
 
 static Mat4 defaultFlangeToLaser() {
-    // FWH30-D10C laser aperture mounted on UR12e flange (+0mm X, +75mm Y, +110mm Z)
-    // Laser optical axis +Z points straight along tool +Z, focal plane at +1.000m
+    // RelFar FWH20-DC30A-V4-T laser aperture mounted on UR12e flange (+0mm X, +75mm Y, +110mm Z)
+    // Laser optical axis +Z points straight along tool +Z, unified F800mm focal plane at +0.800m
     return Mat4::fromUrPose(0.000, 0.075, 0.110, 0.0, 0.0, 0.0);
 }
 
@@ -577,6 +577,64 @@ static void genCarDoorMultiView(const std::string& rootDir, uint64_t seed) {
     std::printf("[GEN] 07_car_door_3view      -> 3 overlapping views of 1.50m car door -> %s\n", outDir.c_str());
 }
 
+// 8. Multi-Sided 3D Cast-Iron Gearbox Housing (Top Deck +Z, Front Vertical Wall -X, Side Vertical Wall +Y)
+//    Mounted on a 140mm shop fixture riser with lateral -Y offset (X in [0.74, 0.98], Y in [-0.46, -0.22], Z in [-0.41, -0.19])
+//    so all 3 perpendicular faces have unobstructed 0.800m orthogonal UR12e reach, pedestal clearance, and table clearance!
+static void genMultiSidedHousing(const std::string& rootDir, uint64_t seed) {
+    std::vector<PlyVertexRGBA> pts;
+    const double pitch = 0.0035;
+    addWorktable(pts, 0.72, 0.008, 0.35, 1.12, -0.60, 0.15);
+
+    const double x0 = 0.64, x1 = 0.88;
+    const double y0 = -0.46, y1 = -0.22;
+    const double z0 = -0.39, z1 = -0.15;
+    size_t contamPts = 0;
+
+    // 1. Horizontal Top Deck (+Z face at z = z1 = -0.15m) with Rust patch
+    for (double x = x0; x <= x1; x += pitch) {
+        for (double y = y0; y <= y1; y += pitch) {
+            bool isRust = (x >= 0.70 && x <= 0.81 && y >= -0.39 && y <= -0.28);
+            if (isRust) contamPts++;
+            pts.push_back({
+                float(x), float(y), float(z1), 0.f, 0.f, 1.f,
+                uint8_t(isRust ? 168 : 182), uint8_t(isRust ? 64 : 186), uint8_t(isRust ? 38 : 190), uint8_t(isRust ? 88 : 196)
+            });
+        }
+    }
+
+    // 2. Front Vertical Wall (-X face at x = x0 = 0.64m, outward normal = (-1, 0, 0)) with Grease slick
+    for (double y = y0; y <= y1; y += pitch) {
+        for (double z = z0; z <= z1 - pitch; z += pitch) {
+            bool isGrease = (y >= -0.38 && y <= -0.29 && z >= -0.31 && z <= -0.22);
+            if (isGrease) contamPts++;
+            pts.push_back({
+                float(x0), float(y), float(z), -1.f, 0.f, 0.f,
+                uint8_t(isGrease ? 36 : 178), uint8_t(isGrease ? 30 : 182), uint8_t(isGrease ? 18 : 186), uint8_t(isGrease ? 38 : 192)
+            });
+        }
+    }
+
+    // 3. Inner/Right Vertical Side Wall (+Y face at y = y1 = -0.22m, outward normal = (0, +1, 0)) with Grime patch
+    for (double x = x0 + pitch; x <= x1; x += pitch) {
+        for (double z = z0; z <= z1 - pitch; z += pitch) {
+            bool isGrime = (x >= 0.70 && x <= 0.80 && z >= -0.31 && z <= -0.22);
+            if (isGrime) contamPts++;
+            pts.push_back({
+                float(x), float(y1), float(z), 0.f, 1.f, 0.f,
+                uint8_t(isGrime ? 100 : 178), uint8_t(isGrime ? 94 : 182), uint8_t(isGrime ? 82 : 186), uint8_t(isGrime ? 120 : 192)
+            });
+        }
+    }
+
+    // Single elevated corner viewpoint at (0.34, +0.08, +0.16) sees all 3 orthogonal faces (+Z, -X, +Y) cleanly at ~55 deg!
+    Mat4 T_bs = Mat4::lookAtOpticalZ({0.34, +0.08, +0.16}, {0.74, -0.30, -0.26});
+    Mat4 T_bf = T_bs * defaultFlangeToScanner().rigidInverse();
+    double areaCm2 = double(contamPts) * (pitch * 100.0) * (pitch * 100.0);
+    exportSceneBundle(rootDir + "/08_multisided_housing", "08_multisided_housing", pts,
+        T_bf, defaultFlangeToScanner(), defaultFlangeToLaser(), 0.00008, seed + 8,
+        "PASS", areaCm2, "3-sided cast gearbox housing (+Z rust deck, -X vertical grease wall, +Y vertical grime wall) @ 0.800m");
+}
+
 int main(int argc, char** argv) {
     std::string outDir = "test_data";
     uint64_t seed = 42;
@@ -594,6 +652,7 @@ int main(int argc, char** argv) {
     genCalibrationDataset(outDir, seed);
     genGreaseGrimeHousing(outDir, seed);
     genCarDoorMultiView(outDir, seed);
+    genMultiSidedHousing(outDir, seed);
     std::printf("=== All synthetic benchmark scenes generated in %s ===\n", outDir.c_str());
     return 0;
 }

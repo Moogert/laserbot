@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LaserBot Pipeline: Camera Hardware to Inverse Kinematics</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --card-alt: #1e293b;
+      --border: #334155;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #38bdf8;
+      --primary-fg: #082f49;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.5;
+    }
+    .deck { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px 22px; }
+    .header-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; background: var(--card-alt); color: var(--primary); font-family: monospace; font-size: 12px; font-weight: 600; }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      cursor: pointer; border: 1px solid var(--border); border-radius: 8px;
+      padding: 7px 14px; font-size: 13px; font-weight: 600;
+      background: var(--card-alt); color: var(--fg); transition: opacity 0.15s;
+    }
+    button.primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .progress-track { width: 100%; height: 6px; background: var(--card-alt); border-radius: 999px; overflow: hidden; }
+    .progress-fill { height: 100%; background: var(--primary); transition: width 0.2s ease; }
+    .pill-strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+    .pill { white-space: nowrap; font-size: 12px; padding: 5px 10px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin: 16px 0; }
+    .bullet-box { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+    .bullet-head { font-weight: 700; font-size: 14px; color: var(--fg); margin-bottom: 4px; }
+    .bullet-body { font-size: 13px; color: var(--muted); }
+    .formula-box { background: var(--card-alt); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; }
+    .formula-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--primary); font-weight: 700; margin-bottom: 4px; }
+    .formula-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; overflow-x: auto; white-space: nowrap; color: var(--fg); }
+    .lab-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 12px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; font-size: 13px; margin-bottom: 10px; }
+    input[type="range"] { accent-color: var(--primary); cursor: pointer; }
+    canvas { width: 100%; height: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; display: block; }
+    .notes-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--warning); font-weight: 700; margin-bottom: 6px; }
+    .kbd-hint { font-size: 12px; color: var(--muted); text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="deck">
+    <header class="card header-bar">
+      <div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span class="badge">INTRO ROBOTICS → PROD C++20</span>
+          <span id="slideCounter" style="font-family:monospace;font-size:12px;color:var(--muted);">Slide 1 / 12</span>
+        </div>
+        <h1 style="margin:6px 0 0;font-size:20px;">From Photons to Joint Angles: The LaserBot Computational Pipeline</h1>
+      </div>
+      <div class="btn-row">
+        <button id="prevBtn" onclick="stepSlide(-1)">← Prev</button>
+        <button id="nextBtn" class="primary" onclick="stepSlide(1)">Next →</button>
+        <button id="notesBtn" onclick="toggleNotes()">Notes: ON</button>
+      </div>
+    </header>
+
+    <div>
+      <div class="progress-track"><div id="progressBar" class="progress-fill" style="width:8.33%"></div></div>
+      <div id="pillStrip" class="pill-strip" style="margin-top:8px;"></div>
+    </div>
+
+    <main id="slideContainer" class="card"></main>
+
+    <section class="card">
+      <div class="lab-top">
+        <span id="labTitle" style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--primary);">Interactive Lab</span>
+        <span id="labReadout" style="font-family:monospace;font-size:12px;color:var(--muted);"></span>
+      </div>
+      <div id="labControls" class="controls"></div>
+      <canvas id="labCanvas" width="880" height="240"></canvas>
+    </section>
+
+    <aside id="notesPanel" class="card">
+      <div class="notes-title">Chalkboard Intuition &amp; Speaker Notes (1-Semester Intro Robotics Level)</div>
+      <div id="notesBody" style="font-size:14px;color:var(--fg);"></div>
+    </aside>
+
+    <div class="kbd-hint">Tip: Use keyboard <strong>←</strong> / <strong>→</strong> arrows to step through slides, and drag sliders in the Interactive Lab on each slide.</div>
+  </div>
+
+  <script>
+    const slides = [
+      {
+        tag: "01 / Architecture",
+        title: "System Overview: Scan → Plan → Zap",
+        subtitle: "How raw depth pixels become collision-free, constant-velocity 6-DOF robot motion",
+        labMode: "standoff",
+        intuition: "In Intro Robotics, homework problems hand you a target pose T_target and ask for Inverse Kinematics (IK). In a real 2000W laser-cleaning cell, nobody hands you T_target! We discover dirty 3D surfaces with a wrist-mounted scanner, aim an F800mm laser perpendicular to every rust patch at an exact 0.800 m standoff, and sweep smoothly without flipping the robot's wrist.",
+        bullets: [
+          ["1. Sense (Camera Frame {C})", "Revopoint MIRACO projects 850 nm structured IR light and streams 16-bit depth Z16(u,v) + RGB over USB."],
+          ["2. Back-Project (2D → 3D)", "Invert the 3×3 pinhole matrix K to lift pixels (u,v,Z) into metric 3D points p_C = (X, Y, Z) in meters."],
+          ["3. Transform ({C} → {B})", "Multiply by Forward Kinematics T_B^E(q) and Eye-in-Hand calibration T_E^C so the part freezes in Robot Base {B}."],
+          ["4. Segment & Plan", "Unfold 3D surfaces into 6 normal charts (+Z, -X, +Y...), isolate rust/grease, and place 0.800 m standoff poses."],
+          ["5. Solve IK & Viterbi DP", "Evaluate all 8 closed-form UR joint branches per waypoint and run Viterbi dynamic programming for zero wrist flips."]
+        ],
+        formulaTitle: "End-to-End Coordinate Chain",
+        formula: "Pixel (u, v, Z_mm)  ──K⁻¹──▶  p_C ∈ ℝ³  ──T_B^E(q)·T_E^C──▶  (p_B, n_B)  ──Standoff──▶  T_B^TCP  ──IK+DP──▶  q(t) ∈ ℝ⁶"
+      },
+      {
+        tag: "02 / Optical Sensor",
+        title: "Camera Hardware: Active IR Stereo & Z16 Stream",
+        subtitle: "Why shiny/rusty steel needs active structured light + 16-bit metric depth",
+        labMode: "stereo",
+        intuition: "Passive RGB cameras struggle on bare steel because featureless metal makes stereo matching ambiguous. MIRACO solves this by flashing an invisible 850 nm infrared dot/stripe pattern onto the metal and triangulating disparity d = u_L - u_R across two calibrated IR cameras separated by baseline b.",
+        bullets: [
+          ["Stereo Triangulation Law", "Depth Z = (f · b) / d. Notice Depth Error ΔZ ≈ (Z² / (f · b)) · Δd grows quadratically with distance!"],
+          ["Near vs. Far Optical Modes", "Scanning at 0.35–0.65 m gives ~0.1–0.3 mm precision; backing off to 1.5 m balloons depth noise 6×."],
+          ["Raw UVC Z16 Payload", "Each pixel stores an unsigned 16-bit integer (uint16_t): raw millimeter/sub-mm depth directly from hardware ASIC."],
+          ["Hardware Protection", "Scanner optics cost thousands: a spring-return fail-closed visor shields the lens whenever the 2000W laser is armed."]
+        ],
+        formulaTitle: "Active Stereo Disparity to Metric Depth",
+        formula: "Z = (f_x · Baseline) / (u_left - u_right)     |     Depth Uncertainty:  σ_Z = (Z² / (f_x · Baseline)) · σ_disparity"
+      },
+      {
+        tag: "03 / Pinhole Geometry",
+        title: "Pinhole Back-Projection & Surface Normals",
+        subtitle: "Turning a flat 2D depth grid into oriented 3D surfels (position + normal vector)",
+        labMode: "pinhole",
+        intuition: "Forward projection divides by Z to squash 3D space onto a 2D sensor: u = f_x(X/Z) + c_x. Back-projection simply runs the algebra in reverse! Once we have a grid of 3D points, taking the cross product of right-neighbor and down-neighbor vectors gives the perpendicular surface normal n_C.",
+        bullets: [
+          ["Intrinsic Parameters", "(f_x, f_y) are focal lengths in pixels; (c_x, c_y) is the optical center where the Z_C axis pierces the image."],
+          ["Metric Ray Unprojection", "X_C = (u - c_x) · Z / f_x,   Y_C = (v - c_y) · Z / f_y,   Z_C = Z (converted from uint16 mm to meters)."],
+          ["Cross-Product Normals", "t_u = p(u+1,v) - p(u-1,v),  t_v = p(u,v+1) - p(u,v-1),  n_C = normalize(t_u × t_v)."],
+          ["Consistent Sign Flip", "Laser must hit the front of the metal, never the inside: if n_C · p_C > 0, flip n_C ← -n_C toward the camera!"]
+        ],
+        formulaTitle: "Inverse Pinhole Matrix & Tangent Cross Product",
+        formula: "p_C = Z · K⁻¹ [u, v, 1]ᵀ = [ (u - c_x)Z/f_x ,  (v - c_y)Z/f_y ,  Z ]ᵀ     |     n_C = -(∂p/∂u × ∂p/∂v) / ‖∂p/∂u × ∂p/∂v‖"
+      },
+      {
+        tag: "04 / SE(3) Transformations",
+        title: "Eye-in-Hand 4×4 Homogeneous Chain",
+        subtitle: "Mapping moving wrist-camera measurements into the stationary Robot Base frame {B}",
+        labMode: "standoff",
+        intuition: "Why 4×4 matrices instead of 3×3? Because 3D translation isn't linear in ℝ³, so you couldn't chain rotations and translations with a single matrix multiply. Appending a '1' to points [x, y, z, 1]ᵀ and a '0' to direction vectors [nx, ny, nz, 0]ᵀ lets SE(3) matrices handle the entire robot chain cleanly!",
+        bullets: [
+          ["Four Coordinate Frames", "{B} Robot Base (bolted to pedestal), {E} Tool0 Wrist Flange, {C} Camera Optical Center, {L} Laser Focal TCP."],
+          ["Forward Kinematics T_B^E(q)", "Computed at 500 Hz from the robot's 6 joint encoders q = [q₁..q₆]ᵀ using Denavit-Hartenberg (DH) links."],
+          ["Point vs. Normal Rule", "Points translate AND rotate: p_B = R·p_C + t. Unit normals ONLY rotate: n_B = R·n_C (translating a normal corrupts its angle!)."],
+          ["Multi-View Fusion", "Because T_B^C(q) cancels out the robot's motion, scans from 3 different wrist poses land on the exact same 3D car door."]
+        ],
+        formulaTitle: "Eye-in-Hand SE(3) Composition",
+        formula: "T_B^C(q) = T_B^E(q₁..q₆) · T_E^C  =  [ R_B^C   t_B^C ;  0 0 0   1 ]     ⇒     p_B = R_B^C p_C + t_B^C ,   n_B = R_B^C n_C"
+      },
+      {
+        tag: "05 / Calibration",
+        title: "Hand-Eye Calibration (AX = XB & Kabsch SVD)",
+        subtitle: "Measuring the exact rigid bracket offset T_E^C between wrist flange and camera lens",
+        labMode: "standoff",
+        intuition: "CAD tells us the bracket is roughly 110 mm wide with a 12° toe-in angle, but bolt slop of just 0.5° shifts the laser spot by 7 mm at an 800 mm standoff! By viewing a fixed calibration target from N ≥ 8 tilted wrist poses, we solve for the exact mounting matrix X = T_E^C.",
+        bullets: [
+          ["The AX = XB Loop", "Move wrist from Pose 1 to Pose 2 (relative wrist motion A), observe target shift in camera (relative motion B)."],
+          ["Step 1: Rotation via SO(3)", "R_A · R_X = R_X · R_B — decouples orientation so we align rotation axes across diverse wrist tilts first."],
+          ["Step 2: Kabsch SVD Alignment", "Given paired 3D fiducials {a_i, b_i}, compute covariance H = Σ(a_i - ā)(b_i - b̄)ᵀ = U Σ Vᵀ, then R = V diag(1,1,det(VUᵀ)) Uᵀ."],
+          ["Step 3: Linear Translation", "Once R_X is locked, (R_A - I) t_X = R_X t_B - t_A is an overdetermined linear system solved via least-squares."]
+        ],
+        formulaTitle: "Kabsch Orthogonal Procrustes Solution",
+        formula: "H = ∑ (p_i - p̄)(q_i - q̄)ᵀ = U Σ Vᵀ     ⇒     R* = V · diag(1, 1, det(V Uᵀ)) · Uᵀ ,     t* = q̄ - R* p̄"
+      },
+      {
+        tag: "06 / Daylight & Glare",
+        title: "Field Vision: Two-Tier Noisy-Depth RGB Fallback",
+        subtitle: "Surviving shop-bay sunlight (>30,000 lux) and specular chrome/oil reflections",
+        labMode: "stereo",
+        intuition: "Sunlight floods the part with 850 nm photons, washing out MIRACO's IR projector on shiny bevels and leaving 'NaN holes' in Z16 depth. Instead of aborting or crashing into an unmeasured hole, LaserBot falls back to RGB texture in two safety-rated tiers.",
+        bullets: [
+          ["Tier-1: Joint-Bilateral Infill", "Up to 60 mm glare holes are filled from valid depth rims weighted by spatial distance AND RGB color similarity (preserving sharp step edges)."],
+          ["Automatic Safety Speed Cap", "Every RGB-infilled surfel is flagged `isRgbInfilled = true`, clamping laser sweep speed to ≤ 60 mm/s."],
+          ["Tier-2: Known-FK 2-Pose Stereo", "If IR is totally blinded, jog the robot wrist Δx = 80 mm! Forward Kinematics gives exact camera baseline (~0.1 mm accuracy) for 7×7 ZNCC RGB stereo."],
+          ["Lowe Uniqueness & Subpixel Fit", "Rejects periodic aliasing (margin ≥ 0.04) and fits a parabola around the ZNCC peak for < 4 mm depth accuracy at 0.64 m."]
+        ],
+        formulaTitle: "Edge-Stopping Joint-Bilateral Depth Completion",
+        formula: "Ẑ(p) = [ ∑_{q∈Ω} G_σs(‖p - q‖) · G_σr(‖I_RGB(p) - I_RGB(q)‖) · Z(q) ] / [ ∑_{q∈Ω} w(p, q) ]"
+      },
+      {
+        tag: "07 / 3D Surface Charts",
+        title: "Multi-Sided 3D Surfel Segmentation & Contaminants",
+        subtitle: "Unfolding 3D housings (+Z deck, -X front, +Y side) without crushing vertical walls",
+        labMode: "standoff",
+        intuition: "Early prototypes binned points into a flat (X, Y) floor grid—great for flat plates, fatal for vertical walls where thousands of wall points collapse into a single (X, Y) pixel! v3 classifies each surfel's dominant signed normal into 6 cube-map charts so every wall gets its own distortion-free 2D grid.",
+        bullets: [
+          ["6 Signed Normal Charts", "Chart 0/1: ±Z (decks), Chart 2/3: ±X (front/back walls), Chart 4/5: ±Y (left/right walls) via argmax(|n_x|, |n_y|, |n_z|)."],
+          ["Multi-Contaminant HSV Classifier", "Rust/Oxide (warm orange/brown hue + high saturation) vs. Grease/Oil/Grime (low value luma drop + chromatic shift vs. clean steel)."],
+          ["Safety Boundary Erosion", "Morphological buffer trims away fixture clamps and sharp bolt holes (`masked_voids`) so 2000W energy never clips edges."],
+          ["PCA Smart Galvo Axis", "2×2 covariance eigendecomposition aligns the 100 mm galvo curtain across the narrow dimension of long rust streaks."]
+        ],
+        formulaTitle: "Chart Projection Key & 2D Patch Covariance",
+        formula: "chart(n_B) = argmax_{±X, ±Y, ±Z}(n_B · e_k)     |     C_2×2 = (1/N) ∑ (u_i - ū)(u_i - ū)ᵀ  ⇒  v_sweep = eigvec_max(C)"
+      },
+      {
+        tag: "08 / Tool Pose Synthesis",
+        title: "Constructing 6-DOF Standoff Poses (0.800 m F800mm)",
+        subtitle: "Turning a 3D surface point + normal into a full 3×3 rotation matrix R_target",
+        labMode: "standoff",
+        intuition: "A surface point p_surf and normal n_surf only give us 5 degrees of freedom (3 position + 2 aiming angles). The 6th DOF—spinning around the laser beam axis itself—is a 'free variable' we use to keep the galvo curtain aligned AND prevent the fiber-optic cable from twisting!",
+        bullets: [
+          ["Unified 0.800 m Focal Standoff", "F800mm optics focus 2000W at 800 mm: p_TCP = p_surf + 0.800 · n_surf. Too close/far defocuses fluence and stalls cleaning."],
+          ["Orthonormal Gram-Schmidt Triad", "z_tool = -n_surf (beam points INTO metal); x_tool = normalize(d_sweep - (d_sweep·z_tool)z_tool); y_tool = z_tool × x_tool."],
+          ["Vertical Wall Upright Relief", "On -X / +Y vertical walls, using +Z world-up as reference + testing axial beam-roll offsets (±25°..180°) keeps J6 untwisted."],
+          ["90° Side-Turret Option", "Optional `turret_90_mode` mounts scanner 90° around Z_E: requires swept-arc collision checks and stricter QBH fiber wrap limits."]
+        ],
+        formulaTitle: "Target Homogeneous Pose in Base Frame {B}",
+        formula: "p_TCP = p_surf + d_standoff · n_surf  (d = 0.800 m)     |     R_TCP = [ x_galvo   (z_beam × x_galvo)   -n_surf ] ∈ SO(3)"
+      },
+      {
+        tag: "09 / Analytic IK",
+        title: "Closed-Form 8-Branch Inverse Kinematics (UR12e / UR20)",
+        subtitle: "Exact trigonometry in ~3 microseconds—no guessing, no local minima",
+        labMode: "ik",
+        intuition: "A 6-DOF arm can reach the EXACT SAME 6-DOF laser pose in up to 8 distinct postures: Shoulder Left/Right × Elbow Up/Down × Wrist Flip/No-Flip (2 × 2 × 2 = 8). Solving all 8 analytically lets us see every legal posture at once instead of getting trapped in whatever branch a local solver started near!",
+        bullets: [
+          ["Kinematic Decoupling", "Back off along tool Z by d₆ to locate the wrist center p₀₅ = p_TCP - d₆·z_TCP, isolating q₁ before touching the elbow."],
+          ["q₁ (Base Pan — 2 Branches)", "Overhead circle tangent geometry gives Shoulder-Left vs. Shoulder-Right: q₁ = atan2(p₀₅y, p₀₅x) ± acos(d₄ / r_xy) + π/2."],
+          ["q₅ (Wrist Bend — 2 Branches)", "Projection onto base axis gives Wrist-Up vs. Wrist-Down: q₅ = ±acos((p_TCP,x sin q₁ - p_TCP,y cos q₁ - d₄) / d₆)."],
+          ["q₂, q₃, q₄ (Planar 3R Arm — 2 Branches)", "Law of Cosines on upper arm a₂ and forearm a₃ yields Elbow-Up vs. Elbow-Down: cos q₃ = (r² - a₂² - a₃²) / (2 a₂ a₃)."]
+        ],
+        formulaTitle: "Law of Cosines (Elbow) & Multiplicity",
+        formula: "cos(q₃) = (‖p₁₃‖² - a₂² - a₃²) / (2 · a₂ · a₃)   ⇒   q₃ = ±atan2(√(1 - cos²q₃), cos q₃)     [2×2×2 = 8 Exact Branches]"
+      },
+      {
+        tag: "10 / Numerical IK",
+        title: "Config-Swappable Robots: Damped Least-Squares Jacobian IK",
+        subtitle: "Supporting KUKA KR10, FANUC CRX-10iA/L, and arbitrary 6-DOF DH tables",
+        labMode: "ik",
+        intuition: "Different robots have non-UR link offsets where UR's closed-form formulas don't apply. By differentiating Forward Kinematics numerically or via screw axes, the 6×6 Geometric Jacobian J(q) maps joint velocities q̇ to 6D twist [v; ω]. Damped Least-Squares (Levenberg-Marquardt) inverts J safely even near singularities!",
+        bullets: [
+          ["6×6 Geometric Jacobian J(q)", "Column i for revolute joint i: J_i = [ z_{i-1} × (p_TCP - p_{i-1}) ;  z_{i-1} ]ᵀ."],
+          ["Why Naive J⁻¹ Explodes", "When the elbow straightens or wrist axes align (q₅ → 0), det(J) → 0 and J⁻¹ commands 10,000 °/s joint jumps!"],
+          ["Damped Least-Squares (DLS)", "Adds λ²I ridge damping: Δq = Jᵀ(J Jᵀ + λ²I)⁻¹ e_6D — smoothly trades tiny pose slack for bounded joint speed."],
+          ["Multi-Seed + Spherical Wrist Twin", "Seeds Newton/DLS from multiple postures AND checks (q₄+π, -q₅, q₆+π) so KUKA/FANUC arms never suffer 180° wrist flips."]
+        ],
+        formulaTitle: "Levenberg-Marquardt / Damped Least-Squares Update",
+        formula: "e_6D = [ p_des - p(q) ;  Log_SO3(R_des · R(q)ᵀ) ]     |     q_{k+1} = q_k + J(q_k)ᵀ [ J(q_k) J(q_k)ᵀ + λ² I₆ ]⁻¹ e_6D"
+      },
+      {
+        tag: "11 / Viterbi Trajectory DP",
+        title: "Eliminating Mid-Pass Wrist Flips: Viterbi Dynamic Programming",
+        subtitle: "Finding the globally smoothest joint sequence across hundreds of 2000W waypoints",
+        labMode: "viterbi",
+        intuition: "Suppose Branch #2 works great at Waypoint 1, but hits a cable limit at Waypoint 35 across a 45° bevel. A greedy solver marches blindly on Branch #2 until Waypoint 34, then violently whips the wrist 180° while a 2000W laser is firing—melting a crater into the steel! Viterbi DP looks ahead across ALL waypoints and picks Branch #3 right from Waypoint 1.",
+        bullets: [
+          ["Trellis Graph Construction", "N waypoints × up to 8 valid IK candidates per waypoint (after pruning collisions and QBH umbilical wrap > 135°)."],
+          ["Weighted Joint Transition Cost", "cost(u → v) = ∑ w_j (q_{k,v,j} - q_{k-1,u,j})² — penalizes heavy shoulder/base swings and large wrist jumps."],
+          ["Bellman Optimality Recursion", "V[k][v] = min_u ( V[k-1][u] + cost(u → v) ), followed by O(N) backpointer trace from argmin V[N-1]."],
+          ["Verified Production Result", "Across a sharp 45° V-ridge plate, max step-to-step joint jump stays ≤ 6.83° (zero branch switches during emission!)."]
+        ],
+        formulaTitle: "Viterbi Trellis Recurrence",
+        formula: "V_k(b) = min_{a ∈ Valid(k-1)} [ V_{k-1}(a) + ‖ W^(1/2) (q_{k,b} - q_{k-1,a}) ‖₂² ]     ⇒     Max Bevel Step = 6.83°"
+      },
+      {
+        tag: "12 / Safety & Execution",
+        title: "Capsule Collision, Converging Beam Cone & Closed-Loop QA",
+        subtitle: "Why real industrial robotics is 50% geometry and 50% fail-closed physics",
+        labMode: "standoff",
+        intuition: "Solving IK only guarantees the laser focal point lands on the rust—it does NOT stop the robot's elbow from smashing the table, the MIRACO scanner from bumping a vertical wall, or the 800 mm laser cone from clipping an overhang! Every candidate IK branch must pass 4 geometric + thermal gates before URScript emission.",
+        bullets: [
+          ["Swept Capsule Hierarchy", "Links, MIRACO housing, and table/pedestal are wrapped in capsules; exact segment-to-segment distance runs in nanoseconds."],
+          ["Converging F800mm Beam Cone", "Models the 42 mm aperture converging to a 16 mm galvo line over 0.800 m to catch line-of-sight part occlusions."],
+          ["Lead-In / Lead-Out & Purge", "15–18 mm laser-OFF acceleration ramps prevent edge craters; 220 ms post-zap pause lets downdraft clear metal plume before re-scan."],
+          ["1 kHz Thermal/Plume Law + Re-Scan", "Thin 0.8 mm auto sheet caps power at 35% + 135°C pyrometer cutoff; post-pass re-scan generates surgical touchup passes (93.9% → 100%)."]
+        ],
+        formulaTitle: "Closed-Loop Hardware Interlock Invariant",
+        formula: "LASER_GATE = E_STOP_OK ∧ VISOR_CLOSED ∧ FLOW_OK ∧ (v_TCP ≥ v_min) ∧ (T_pyro < 135°C) ∧ ¬DRY_RUN"
+      }
+    ];
+
+    let currentSlide = 0;
+    let showNotes = true;
+    const state = { u: 460, zMm: 550, standoffCm: 80, targetX: 0.62, targetY: 0.28, elbowSign: 1, useViterbi: true };
+
+    function renderPills() {
+      const strip = document.getElementById('pillStrip');
+      strip.innerHTML = slides.map((s, idx) => {
+        const cls = idx === currentSlide ? 'pill primary' : 'pill';
+        return `<button onclick="goToSlide(${idx})" class="${cls}">${idx + 1}. ${s.tag.split('/')[1].trim()}</button>`;
+      }).join('');
+    }
+
+    function renderSlide() {
+      const s = slides[currentSlide];
+      document.getElementById('slideCounter').textContent = `Slide ${currentSlide + 1} / ${slides.length}  ·  ${s.tag}`;
+      document.getElementById('progressBar').style.width = `${((currentSlide + 1) / slides.length) * 100}%`;
+      document.getElementById('prevBtn').disabled = currentSlide === 0;
+      document.getElementById('nextBtn').disabled = currentSlide === slides.length - 1;
+
+      const bulletHtml = s.bullets.map(([head, body]) => `
+        <div class="bullet-box">
+          <div class="bullet-head">${head}</div>
+          <div class="bullet-body">${body}</div>
+        </div>
+      `).join('');
+
+      document.getElementById('slideContainer').innerHTML = `
+        <div style="border-bottom:1px solid var(--border);padding-bottom:10px;">
+          <div style="font-family:monospace;font-size:12px;color:var(--primary);text-transform:uppercase;">${s.tag}</div>
+          <h2 style="margin:4px 0;font-size:22px;">${s.title}</h2>
+          <div style="font-size:14px;color:var(--muted);">${s.subtitle}</div>
+        </div>
+        <div class="grid-2">${bulletHtml}</div>
+        <div class="formula-box">
+          <div class="formula-label">${s.formulaTitle}</div>
+          <div class="formula-code">${s.formula}</div>
+        </div>
+      `;
+
+      document.getElementById('notesBody').textContent = s.intuition;
+      document.getElementById('notesPanel').style.display = showNotes ? 'block' : 'none';
+      renderPills();
+      setupLabControls(s.labMode);
+      drawLab();
+    }
+
+    function setupLabControls(mode) {
+      const ctrl = document.getElementById('labControls');
+      const title = document.getElementById('labTitle');
+      if (mode === 'pinhole' || mode === 'stereo') {
+        title.textContent = 'Interactive Pinhole & Active Stereo Simulator';
+        ctrl.innerHTML = `
+          <label>Pixel u: <input type="range" min="120" max="520" value="${state.u}" oninput="state.u=+this.value;drawLab()" /></label>
+          <label>Depth Z (mm): <input type="range" min="300" max="1100" value="${state.zMm}" oninput="state.zMm=+this.value;drawLab()" /></label>
+        `;
+      } else if (mode === 'ik') {
+        title.textContent = 'Interactive Closed-Form IK Branch Explorer (2R Planar Slice of q₂, q₃)';
+        ctrl.innerHTML = `
+          <label>Target Reach X (m): <input type="range" min="32" max="92" value="${Math.round(state.targetX * 100)}" oninput="state.targetX=this.value/100;drawLab()" /></label>
+          <label>Target Height Z (m): <input type="range" min="-15" max="60" value="${Math.round(state.targetY * 100)}" oninput="state.targetY=this.value/100;drawLab()" /></label>
+          <button onclick="state.elbowSign*=-1;drawLab()">Toggle Elbow Branch (Up / Down)</button>
+        `;
+      } else if (mode === 'viterbi') {
+        title.textContent = 'Interactive Viterbi Trellis vs. Greedy IK Solver Across a 45° Bevel';
+        ctrl.innerHTML = `
+          <button class="${state.useViterbi ? 'primary' : ''}" onclick="state.useViterbi=true;setupLabControls('viterbi');drawLab()">Viterbi Global DP (Smooth 6.8°)</button>
+          <button class="${!state.useViterbi ? 'primary' : ''}" onclick="state.useViterbi=false;setupLabControls('viterbi');drawLab()">Greedy Local IK (179° Wrist Flip!)</button>
+        `;
+      } else {
+        title.textContent = 'Interactive 0.800 m Focal Standoff & Multi-Sided Housing Visualizer';
+        ctrl.innerHTML = `
+          <label>Laser Standoff (cm): <input type="range" min="45" max="105" value="${state.standoffCm}" oninput="state.standoffCm=+this.value;drawLab()" /></label>
+          <span style="color:var(--muted);">(Nominal F800mm focus = 80 cm)</span>
+        `;
+      }
+    }
+
+    function drawLab() {
+      const canvas = document.getElementById('labCanvas');
+      const ctx = canvas.getContext('2d');
+      const W = canvas.width, H = canvas.height;
+      const c = { fg: '#f1f5f9', muted: '#94a3b8', primary: '#38bdf8', border: '#334155', bg: '#0b1120', success: '#22c55e', warning: '#f59e0b', error: '#ef4444' };
+      const mode = slides[currentSlide].labMode;
+      const readout = document.getElementById('labReadout');
+
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = c.bg;
+      ctx.fillRect(0, 0, W, H);
+      ctx.font = '12px monospace';
+
+      if (mode === 'pinhole' || mode === 'stereo') {
+        const fx = 580, cx = 320, baselineMm = 75;
+        const Z = state.zMm / 1000.0;
+        const X = ((state.u - cx) * Z) / fx;
+        const disp = (fx * baselineMm) / state.zMm;
+        const sigmaZmm = ((state.zMm * state.zMm) / (fx * baselineMm)) * 0.12;
+        readout.textContent = `u=${state.u}px, Z=${state.zMm}mm ⇒ X_C=${(X*1000).toFixed(1)}mm | Disparity=${disp.toFixed(1)}px | σ_Z=±${sigmaZmm.toFixed(2)}mm`;
+
+        const ox = 100, oy = H / 2, imgX = ox + 115;
+        ctx.strokeStyle = c.border; ctx.setLineDash([5, 5]);
+        ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(W - 40, oy); ctx.stroke(); ctx.setLineDash([]);
+
+        ctx.strokeStyle = c.muted; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(imgX, oy - 75); ctx.lineTo(imgX, oy + 75); ctx.stroke();
+        ctx.fillStyle = c.muted; ctx.fillText('Image Plane (f_x)', imgX - 40, oy - 84);
+
+        const px = ox + 115 + (state.zMm / 1100) * 580;
+        const py = oy + ((state.u - cx) / 220) * 82;
+        ctx.strokeStyle = c.primary; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(px, py); ctx.stroke();
+
+        ctx.fillStyle = c.fg; ctx.beginPath(); ctx.arc(ox, oy, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillText('Optical Center {C}', ox - 50, oy + 24);
+
+        ctx.fillStyle = c.warning;
+        ctx.beginPath(); ctx.arc(imgX, oy + (py - oy) * (115 / (px - ox)), 4.5, 0, Math.PI * 2); ctx.fill();
+
+        ctx.fillStyle = c.success; ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = c.success; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - 40, py - 8); ctx.stroke();
+        ctx.fillStyle = c.fg; ctx.fillText(`p_C = (${X.toFixed(3)}m, 0, ${Z.toFixed(3)}m)`, Math.min(px - 60, W - 250), py - 14);
+        ctx.fillStyle = c.success; ctx.fillText('n_C (toward camera)', Math.min(px - 110, W - 220), py + 22);
+      } else if (mode === 'ik') {
+        const a2 = 0.612, a3 = 0.572;
+        const x = state.targetX, y = state.targetY;
+        const r2 = x * x + y * y;
+        let cosQ3 = (r2 - a2 * a2 - a3 * a3) / (2 * a2 * a3);
+        const reachable = Math.abs(cosQ3) <= 1.0;
+        cosQ3 = Math.max(-1, Math.min(1, cosQ3));
+        const q3 = state.elbowSign * Math.acos(cosQ3);
+        const q2 = Math.atan2(y, x) - Math.atan2(a3 * Math.sin(q3), a2 + a3 * Math.cos(q3));
+        const q3Alt = -q3;
+        const q2Alt = Math.atan2(y, x) - Math.atan2(a3 * Math.sin(q3Alt), a2 + a3 * Math.cos(q3Alt));
+
+        readout.textContent = reachable
+          ? `Active (${state.elbowSign > 0 ? 'Elbow-Down' : 'Elbow-Up'}): q₂=${(q2*180/Math.PI).toFixed(1)}°, q₃=${(q3*180/Math.PI).toFixed(1)}° | Twin Branch shown dashed`
+          : `OUT OF REACH (‖p‖=${Math.sqrt(r2).toFixed(2)}m > ${(a2+a3).toFixed(2)}m) — Clamped to workspace boundary`;
+
+        const bx = 190, by = H - 45, scale = 170;
+        ctx.fillStyle = c.border; ctx.fillRect(bx - 22, by, 44, 28);
+        ctx.fillStyle = c.muted; ctx.fillText('Base {B}', bx - 26, by + 40);
+
+        const exAlt = bx + Math.cos(q2Alt) * a2 * scale, eyAlt = by - Math.sin(q2Alt) * a2 * scale;
+        const wxAlt = exAlt + Math.cos(q2Alt + q3Alt) * a3 * scale, wyAlt = eyAlt - Math.sin(q2Alt + q3Alt) * a3 * scale;
+        ctx.strokeStyle = c.muted; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
+        ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(exAlt, eyAlt); ctx.lineTo(wxAlt, wyAlt); ctx.stroke(); ctx.setLineDash([]);
+
+        const ex = bx + Math.cos(q2) * a2 * scale, ey = by - Math.sin(q2) * a2 * scale;
+        const wx = ex + Math.cos(q2 + q3) * a3 * scale, wy = ey - Math.sin(q2 + q3) * a3 * scale;
+        ctx.strokeStyle = c.primary; ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(ex, ey); ctx.lineTo(wx, wy); ctx.stroke();
+
+        [[bx, by], [ex, ey], [wx, wy]].forEach(([jx, jy], idx) => {
+          ctx.fillStyle = idx === 2 ? c.success : c.fg;
+          ctx.beginPath(); ctx.arc(jx, jy, 6, 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.fillStyle = c.fg; ctx.fillText('Active Branch (Selected)', ex + 12, ey - 8);
+        ctx.fillStyle = c.muted; ctx.fillText('Twin IK Branch (Valid Alternative)', exAlt + 12, eyAlt + 16);
+      } else if (mode === 'viterbi') {
+        const cols = 8, rows = 4, x0 = 105, xStep = 98, y0 = 42, yStep = 46;
+        const blocked = (col, row) => (col >= 5 && row === 1) || (col <= 2 && row === 3);
+        const greedyPath = [1, 1, 1, 1, 1, 3, 3, 3];
+        const viterbiPath = [2, 2, 2, 2, 2, 2, 2, 2];
+        const activePath = state.useViterbi ? viterbiPath : greedyPath;
+
+        readout.textContent = state.useViterbi
+          ? 'Viterbi DP: Looks ahead to Bevel Waypoint 6, picks Branch #3 from Waypoint 1 → Max Joint Step = 6.83° (SAFE)'
+          : 'Greedy IK: Starts on Branch #2, hits QBH limit at Waypoint 6, forces 179.4° Wrist Flip while 2000W beam is ON!';
+
+        for (let k = 0; k < cols - 1; k++) {
+          const rA = activePath[k], rB = activePath[k + 1], jump = Math.abs(rB - rA) > 0;
+          ctx.strokeStyle = jump ? c.error : c.success; ctx.lineWidth = jump ? 4 : 3.5;
+          ctx.beginPath(); ctx.moveTo(x0 + k * xStep, y0 + rA * yStep); ctx.lineTo(x0 + (k + 1) * xStep, y0 + rB * yStep); ctx.stroke();
+          if (jump) { ctx.fillStyle = c.error; ctx.fillText('179° WRIST FLIP!', x0 + k * xStep - 10, y0 + ((rA + rB) / 2) * yStep); }
+        }
+        for (let k = 0; k < cols; k++) {
+          ctx.fillStyle = c.muted; ctx.fillText(`W${k + 1}`, x0 + k * xStep - 8, H - 10);
+          for (let r = 0; r < rows; r++) {
+            const nx = x0 + k * xStep, ny = y0 + r * yStep, isBlk = blocked(k, r), isSel = activePath[k] === r;
+            ctx.fillStyle = isBlk ? c.error : (isSel ? c.primary : c.border);
+            ctx.beginPath(); ctx.arc(nx, ny, isSel ? 7 : 5, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+        for (let r = 0; r < rows; r++) { ctx.fillStyle = c.muted; ctx.fillText(`Branch ${r + 1}`, 16, y0 + r * yStep + 4); }
+      } else {
+        const dCm = state.standoffCm;
+        const focusErrMm = Math.abs(dCm - 80) * 10;
+        const focused = focusErrMm <= 25;
+        readout.textContent = `Standoff = ${(dCm/100).toFixed(2)}m | Focal Defocus = ${focusErrMm}mm | Status: ${focused ? 'IN F800mm FOCUS WINDOW (2000W Ready)' : 'OUT OF FOCUS (Fluence Drop)'}`;
+
+        const partX = 630, partY = 65, partW = 160, partH = 130;
+        ctx.fillStyle = c.border; ctx.fillRect(partX, partY, partW, partH);
+        ctx.strokeStyle = c.fg; ctx.lineWidth = 2; ctx.strokeRect(partX, partY, partW, partH);
+        ctx.fillStyle = c.fg; ctx.fillText('3D Housing', partX + 40, partY + 68);
+        ctx.fillStyle = c.warning;
+        ctx.fillRect(partX - 4, partY + 22, 6, 80);
+        ctx.fillText('-X Wall Rust', partX + 12, partY + 42);
+        ctx.fillRect(partX + 25, partY - 4, 95, 6);
+        ctx.fillText('+Z Deck Rust', partX + 40, partY - 10);
+
+        const headX = partX - (dCm * 4.5), headY = partY + 62;
+        ctx.fillStyle = focused ? 'rgba(34, 197, 94, 0.22)' : 'rgba(245, 158, 11, 0.22)';
+        ctx.beginPath();
+        ctx.moveTo(headX, headY - 22); ctx.lineTo(partX, headY - (focused ? 7 : 18));
+        ctx.lineTo(partX, headY + (focused ? 7 : 18)); ctx.lineTo(headX, headY + 22);
+        ctx.closePath(); ctx.fill();
+
+        ctx.strokeStyle = focused ? c.success : c.warning; ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(headX, headY - 22); ctx.lineTo(partX, headY - (focused ? 7 : 18));
+        ctx.moveTo(headX, headY + 22); ctx.lineTo(partX, headY + (focused ? 7 : 18));
+        ctx.stroke();
+
+        ctx.fillStyle = c.primary; ctx.fillRect(headX - 72, headY - 24, 72, 48);
+        ctx.fillStyle = c.bg; ctx.fillText('EoAT+Gun', headX - 66, headY + 4);
+        ctx.fillStyle = c.fg; ctx.fillText(`p_TCP = p_surf + ${(dCm/100).toFixed(2)}m · n_surf`, Math.max(18, headX - 65), headY - 34);
+      }
+    }
+
+    function stepSlide(delta) { currentSlide = Math.max(0, Math.min(slides.length - 1, currentSlide + delta)); renderSlide(); }
+    function goToSlide(idx) { currentSlide = idx; renderSlide(); }
+    function toggleNotes() {
+      showNotes = !showNotes;
+      document.getElementById('notesBtn').textContent = `Notes: ${showNotes ? 'ON' : 'OFF'}`;
+      document.getElementById('notesPanel').style.display = showNotes ? 'block' : 'none';
+    }
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') stepSlide(1);
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp') stepSlide(-1);
+    });
+    renderSlide();
+  </script>
+</body>
+</html>

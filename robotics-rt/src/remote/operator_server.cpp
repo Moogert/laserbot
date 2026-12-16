@@ -441,7 +441,8 @@ struct OperatorSessionState {
         plan = SurfaceSegmentationAndPlanner::runPipeline(
             rawScan, T_bf, T_fs, T_fl, cfg.tableZM,
             currentSwathMm * 0.001, 0.015, cfg.laser.focalStandoffM, prof,
-            smartPatternEnabled && toggles.smartPattern, requestedDomain, contamFilter, &perPointClass, toggles);
+            smartPatternEnabled && toggles.smartPattern, requestedDomain, contamFilter, &perPointClass,
+            toggles, cfg.turret90Mode);
 
         if (smartPatternEnabled && toggles.smartPattern && plan.targetRustPoints > 0) {
             activeWaveformSlot = plan.smartPattern.waveformSlot;
@@ -684,6 +685,9 @@ struct OperatorSessionState {
            << "  \"shutter_safe\": " << (bwt.isShutterSafeForLaser() ? "true" : "false") << ",\n"
            << "  \"total_points\": " << rawScan.size() << ",\n"
            << "  \"rust_points\": " << plan.targetRustPoints << ",\n"
+           << "  \"detected_faces\": " << plan.detectedFaceCount << ",\n"
+           << "  \"rgb_infilled_wpts\": " << plan.rgbInfilledWaypoints << ",\n"
+           << "  \"turret_90_mode\": " << (cfg.turret90Mode ? "true" : "false") << ",\n"
            << "  \"pass_count\": " << plan.passCount << ",\n"
            << "  \"approved_waypoints\": " << plan.approvedWaypoints << ",\n"
            << "  \"void_masked_waypoints\": " << plan.voidMaskedWaypoints << ",\n"
@@ -865,6 +869,7 @@ struct OperatorSessionState {
                    << ",\"phase\":" << int(wp.phase)
                    << ",\"laser_on\":" << (wp.laserGateOn ? "true" : "false")
                    << ",\"red_guide\":" << (wp.redGuideOn ? "true" : "false")
+                   << ",\"rgb_infill\":" << (wp.isRgbInfilled ? "true" : "false")
                    << ",\"feed_mms\":" << wp.feedMmS
                    << ",\"surface\":[" << wp.targetPt.x << "," << wp.targetPt.y << "," << wp.targetPt.z << "]"
                    << ",\"normal\":[" << wp.surfaceNormal.x << "," << wp.surfaceNormal.y << "," << wp.surfaceNormal.z << "]"
@@ -1059,6 +1064,10 @@ int main(int argc, char** argv) {
             if (state.cfg.robots.count(rid)) state.cfg.activeRobotId = rid;
             state.cfg.laser.focalStandoffM = extractJsonNum(body, "focal_standoff_m", state.cfg.laser.focalStandoffM);
             state.cfg.tableZM              = extractJsonNum(body, "table_z_m", state.cfg.tableZM);
+            if (body.find("\"turret_90_mode\"") != std::string::npos) {
+                state.cfg.turret90Mode = extractJsonBool(body, "turret_90_mode", state.cfg.turret90Mode);
+                state.T_fs = state.cfg.T_flange_scanner();
+            }
             state.cfg.saveToFile(state.configPath);
             BB_LOG_INFO("SYS", "Updated cell_config.json: robot=" + state.cfg.activeRobotId +
                 " focus=" + std::to_string(state.cfg.laser.focalStandoffM) + "m tableZ=" + std::to_string(state.cfg.tableZM));
@@ -1086,7 +1095,11 @@ int main(int argc, char** argv) {
             if (state.calib.solved) {
                 state.cfg.flangeToScannerUr = state.calib.T_flange_scanner_est.toUrPose();
                 state.T_fs = state.calib.T_flange_scanner_est;
-                state.cfg.saveToFile(state.configPath);
+                if (body.find("\"turret_90_mode\"") != std::string::npos) {
+                state.cfg.turret90Mode = extractJsonBool(body, "turret_90_mode", state.cfg.turret90Mode);
+                state.T_fs = state.cfg.T_flange_scanner();
+            }
+            state.cfg.saveToFile(state.configPath);
                 BB_LOG_INFO("CALIB", "Saved solved T_flange_scanner to cell_config.json (RMS=" +
                     std::to_string(state.calib.rmsResidualMm) + "mm)");
             }

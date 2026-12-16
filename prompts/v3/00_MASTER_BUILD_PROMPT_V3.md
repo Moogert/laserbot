@@ -1,0 +1,29 @@
+We are building **Big-Boi-Laser** (`Moogert/big-boi-laser` / `Moogert/laserbot` -> `robotics-rt/`): a Split-Plane, GPU/AVX-accelerated industrial robotics runtime and immutable bootable OS for Eye-in-Hand 3D surface scanning (**Revopoint MIRACO**), multi-sided 3D contaminant segmentation, collision-verified multi-robot trajectory generation, and **RelFar `FWH20-DC30A-V4-T`** dual-axis galvo laser cleaning (`F800mm` = `0.800 m` focal standoff, `300 × 300 mm` scan field, `≤ 3000W`).
+
+First, inspect the existing repository structure (`robotics-rt/`, `scanner-bench/`, `urdf/`, `config/cell_config.json`) so all updates integrate cleanly with existing modules.
+
+### 1. Locked Hardware, Mechanical & Compute Specifications
+- **Compute Host & Bootable USB (`usb_boot/`):**
+  - x86_64 workstation (dual Xeon `AVX1` / `-march=sandybridge` compatible, plus optional NVIDIA CUDA GPU) booting from an immutable, read-only **UEFI Bootable USB** (`PREEMPT_RT` Linux 6.12+ + SquashFS + RAM overlay, booting straight into our C++20 daemon with `isolcpus` and `SCHED_FIFO`).
+  - **Optional GeForce Tensor Core Unlock (`Zagitta/gpu-unlock`):** Support an optional build flag (`--with-gpu-unlock`) in `usb_boot/build_usb.sh` that bundles `gpu_unlock.ko` into `initramfs` (loaded *before* `nvidia.ko` with `gpu_unlock.targets=all`) to unlock full FP16/BF16 Tensor Core throughput on consumer RTX 20/30/40 GPUs running vision models, while remaining a safe no-op on Quadro/Tesla/CPU-only hosts.
+  - **VMware & URSim Support:** Provide `IComputeBackend` with both CUDA (`cuda_backend.cu`) and OpenMP/AVX C++20 CPU fallback (`cpu_backend.cpp`), plus `NVMe`/`SATA`/`vmxnet3` kernel drivers and `.vmdk` conversion for zero-hardware testing against Universal Robots **URSim**.
+- **Robot & Pedestal Workcell (`z_table = -0.550 m`):**
+  - **Universal Robots UR12e** (`1300 mm` reach, `12.5 kg` payload, `ISO 9409-1-50-4-M6` flange) mounted on a `0.550 m` steel pedestal above a **slotted downdraft / rear-draft fume extraction table** (`z = -0.550 m`), controlled at **500 Hz** via `SDU ur_rtde` (config-driven multi-robot support via `config/cell_config.json`).
+- **End-of-Arm Tooling (EoAT) & Configurable Scanner Mounts:**
+  - **Laser Head:** RelFar `FWH20-DC30A-V4-T` (`[0.0, +0.075, +0.110] m` from flange, **`0.800 m` focal standoff**), fitted with a **pneumatic cross-jet air knife** below the protective glass to shear plumes laterally toward the table extraction hood.
+  - **Revopoint MIRACO (`VID 2207 : PID 0005` UVC / `0006` ADB):** Mounted on a ribbed 6061-T6 bracket with a coaxial 24V cross-polarized LED ring and `45 mm` rear USB-C strain-relief clearance. Support **two configurable mount modes** in `cell_config.json` & `bigboi_workcell.urdf.xacro`:
+    1. **Co-Pointing Mode (`turret_90_mode = false`, default):** `[+0.065, -0.085, +0.042] m` with `12°` inward toe-in toward the `0.800 m` focal plane (zero extra wrist flip time).
+    2. **`90°` Side-Turret Mode (`turret_90_mode = true`):** `[+0.085, -0.065, +0.055] m` oriented `90°` orthogonal to the laser axis so the scanner faces away during ablation (requires automated `90°` `J5`/`J6` wrist reorientation + swept-capsule collision verification between Scan and Zap states).
+  - **Upward-Hinged Fail-Closed Blast Visor:** `3 mm` matte-black anodized 6061-T6 visor hinged at the **top** of the MIRACO bezel (flipping upward and away from the `300 × 300 mm` laser cone when energized), spring-closed at `0V`, with closed-seat reed switch `DI_SHUTTER_CLOSED` wired in series with RelFar `CN6 Pin 3/4` and a **`150–300 ms` post-zap plume purge delay** before opening for `Verify` scans.
+
+### 2. Core Pipeline & Field Perception Architecture
+1. **Multi-Sided 3D Surfel Patch Segmentation & PCA Tangent Rastering (`segmentation_and_planner.hpp`):**
+   - Hash surface points into 3D voxel + normal-octant surfels (`{ix, iy, iz, octant}` at `5 mm` pitch) so vertical walls, `45°` bevels, overhangs, and top decks never collide in 2D XY projection.
+   - Group connected contaminant surfels (`Rust`, `Grease`, `Grime`) via 3D BFS (`dist <= 12 mm`, `dot(n_i, n_j) >= 0.85`).
+   - Compute each patch's 3×3 PCA tangent frame `(e1, e2, n_patch)` and generate serpentine raster passes along `e1` stepped along `e2`, keeping coplanar buffer dilation (`+8 mm` default) locked to `dot(n_i, n_seed) >= 0.85` so bolt holes (`>= 25 mm`) and `90°` corners are never crossed.
+2. **Two-Tier Field RGB Fallback for Noisy / Solar-Washed Depth (`rgb_depth_fallback.hpp`):**
+   - **Tier 1 (`PromptDA` / Edge-Aware Sparse-Z + RGB Completion):** When bright sunlight or metal glare creates `Z16` dropouts (`ir_sat > 12%`), use an ONNX Runtime C++ inference hook (`PromptDA-Small`, FP16/FP32) or a zero-dependency C++ edge-aware joint-bilateral tangent solver (`radius <= 60 mm`, weighted by RGB color edges) to reconstruct metric depth across wide glare patches without bleeding across part boundaries or bolt holes.
+   - **Tier 2 (`Known-FK 2-Pose RGB Stereo` when `depthValidPct < 5%`):** Execute a calibrated `120 mm` lateral wrist shift ($\Delta T_{	ext{base}}^{	ext{rgb}}$ from UR12e encoders + factory RGB intrinsics) and triangulate metric depth via OpenCV `StereoSGBM` (or pure C++ ZNCC fallback).
+   - Tag RGB-reconstructed waypoints (`isRgbInfilled = true`), render them distinctly in the 3D WebGL HMI, and cap TCP cruise speed to `<= 60 mm/s` over inferred cells.
+3. **Trajectory Physics, Collision Gate & Human Approval (`trajectory_physics_and_exporter.hpp`):**
+   - Run Viterbi DP joint-space branch selection (including swept `90°` turret transition checks when `turret_90_mode = true`), tangent `15–18 mm` non-emitting `LEAD_IN`/`LEAD_OUT`, thermal skip-pass ordering, and `HPP-FCL` / capsule collision checks at **`0.800 m` unified standoff** before enabling human `APPROVE`.

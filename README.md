@@ -28,8 +28,10 @@
    * **3D Moddable Boundary Fence:** Auto-fits around active contaminants on load; operators can **`Shift + Left-Drag` directly on the 3D part** (or edit `X1/X2/Y1/Y2`) to crop cleaning strictly to a target zone.
 3. **Smart Guess Galvo Pattern Mode (`Waveforms 0..8`):**
    * Computes 2D PCA aspect ratio, surface area, normal spread,interior hole void ratio, and dominant contaminant physics to automatically select the optimal RelFar `FWH20` galvo pattern, scan width, pass stepover, power, and pulse frequency—rendering the **true 3D galvo waveform footprint** on the part at the end of the laser cone.
-4. **Daylight, High-Interference & Low-Light Adaptive Perception:**
-   * Real-time UVC sensor telemetry (`depth_valid_pct`, `ir_saturated_pct`, `rgb_luma_mean`) switches automatically between **`ACTIVE_IR_RGBD`**, **`MIXED_SPARSE_Z_RGB`** (`PromptDA`-style local tangent completion across solar IR washout blobs), **`RGB_METRIC_PRIOR`**, and **`LOW_LIGHT_ACTIVE_IR`** (`< 10 lux` segmentation using `850 nm` oxide NIR absorption packed in the PLY alpha channel).
+4. **Multi-Sided 3D Surfel Planner & Two-Tier Field RGB Fallback (`segmentation_and_planner.hpp`, `rgb_depth_fallback.hpp`):**
+   * **6-Face 3D Surfel Charts (`+Z, -Z, +X, -X, +Y, -Y`):** Unfolds horizontal decks, `45°` bevels, and perpendicular vertical walls without 2D XY projection collisions, generating orthogonal `0.800 m` standoff raster passes across multi-sided housings (`08_multisided_housing`).
+   * **Two-Tier Solar-Washout / Glare RGB Fallback:** Tier 1 uses Edge-Aware Joint-Bilateral RGB-guided tangent completion (`radius <= 60 mm`, plus optional `PromptDA-Small` ONNX Runtime hook) across wide glare spots without bridging bolt holes; Tier 2 (`Known-FK 2-Pose RGB Stereo`) triangulates metric depth via `7×7` ZNCC + subpixel refinement (`120 mm` wrist baseline) when valid `Z16` drops `< 5%`, automatically capping TCP cruise speed to **`<= 60 mm/s`** over inferred surfels.
+   * **Configurable EoAT Mounts (`turret_90_mode`) & Parametric `.STEP`/`.STL` CAD:** Supports both Co-Pointing (`12°` toe-in) and `90°` Side-Turret scanner mounts with swept-arc QBH wrap checks, `220 ms` post-zap fume purge delay, and parametric EoAT CAD meshes (`robotics-rt/urdf/meshes/`).
 5. **Guided 8-Pose Eye-in-Hand Calibration (`CALIB` Tab):**
    * Recovers flange-to-scanner extrinsic $T_{\text{flange}}^{\text{scanner}}$ (`0.081 mm` translation / `0.020°` rotation error on 8-pose synthetic benchmark) with live 3D camera frustum convergence and 1-click persistence to `cell_config.json`.
 6. **Production Trajectory Physics, Shop Recipes & `URScript` Exporter:**
@@ -71,7 +73,7 @@ flowchart LR
 
 ### Option A — Windows (MSVC 2019 / 2022 + PowerShell)
 
-Build all four C++20 executables, generate the 7 synthetic benchmark parts + 8-pose calibration suite, run all `42` automated verification assertions, and launch the 3D Production HMI in a single command:
+Build all four C++20 executables, generate the 8 synthetic benchmark parts + 8-pose calibration suite, run all `47` automated verification assertions, and launch the 3D Production HMI in a single command:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\robotics-rt\scripts\build_and_run_windows.ps1 -StartServer
@@ -119,8 +121,9 @@ laserbot/
 │   │   ├── debug_logger.hpp                   # Thread-safe local debug logger (logs/bigboi_debug.log + JSON ring buffer)
 │   │   ├── cell_config.hpp                    # Persistent multi-robot DH/capsule & RelFar FWH20 configuration loader
 │   │   ├── calibration_solver.hpp             # Multi-pose Kabsch/SVD Eye-in-Hand extrinsic solver (T_flange_scanner)
-│   │   ├── ur12_kinematics_collision.hpp      # Closed-form UR IK + 6-DOF Jacobian DLS IK + capsule/beam collision gate
-│   │   ├── segmentation_and_planner.hpp       # Rust/Grease/Grime detector, buffer/boundary, Smart Guess & raster planner
+│   │   ├── ur12_kinematics_collision.hpp      # Closed-form UR IK + 6-DOF Jacobian DLS IK + 90-deg turret sweep & collision gate
+│   │   ├── rgb_depth_fallback.hpp             # Two-tier edge-aware RGB glare completion & Known-FK 2-pose ZNCC RGB stereo
+│   │   ├── segmentation_and_planner.hpp       # 3D multi-sided surfel Rust/Grease/Grime detector, buffer & Smart Guess planner
 │   │   ├── trajectory_physics_and_exporter.hpp# Viterbi IK continuity, Lead-In/Out, Skip-Pass recipes, URScript & Verify-Touchup
 │   │   ├── large_object_stitcher_and_zones.hpp# Multi-pose car surfel fusion, coverage planner & mobile tank Stop-and-Clean zones
 │   │   ├── closed_loop_sensor_modulator.hpp   # 1 kHz pyrometer thermal cutoff/foldback + plasma-plume speed optimizer
@@ -135,7 +138,7 @@ laserbot/
 │   ├── tools/
 │   │   └── gen_test_clouds.cpp                # Deterministic 3D synthetic benchmark & 8-pose calibration generator
 │   ├── tests/
-│   │   └── synthetic_pipeline_tests.cpp       # 42-assertion modular & A/B combo C++20 verification suite
+│   │   └── synthetic_pipeline_tests.cpp       # 47-assertion modular & A/B combo C++20 verification suite
 │   └── scripts/
 │       ├── build_and_run_windows.ps1          # One-command Windows build, test & HMI launcher
 │       └── sync_and_build_vm.ps1              # Automated rsync/SCP + remote build script for Ubuntu 24.04 ROS 2 VM
@@ -162,7 +165,7 @@ laserbot/
 
 ---
 
-## Automated Verification Suite (`42 / 42` Assertions)
+## Automated Verification Suite (`47 / 47` Assertions)
 
 `synthetic_pipeline_tests` validates every subsystem before hardware motion is enabled:
 
@@ -178,11 +181,14 @@ laserbot/
 * **Module K — Large-Object Multi-Pose Car Stitching & Mobile Tank Zones:** Verifies frustum coverage planning, 3-view robot-FK metric voxel fusion across a `1.48 m` automotive door (`0.14 mm` plane overlap RMS, zero SLAM drift), and 3-stop mobile tank zone partitioning with `25 mm` seam feathering.
 * **Module L — `1 kHz` Closed-Loop Thermal & Plume Control Law:** Verifies strict 3-priority control (`135°C` thin-sheet thermal cutoff -> heavy-plume feedrate dwell -> bare-metal `+35%` speed boost).
 * **Module M — Modular Feature Switches & A/B Combo Isolation:** Verifies `Bare Minimal`, `Vision Only`, and `Motion Only` combo presets, individual `Sun/Dark Infill` `ON` vs. `OFF` isolation, and `Sim-Only Collision Bypass` visualization with hard live-laser lockout.
+* **Module N — Multi-Sided 3D Surfels, `90°` Turret Sweep & Two-Tier RGB Fallback (`v3`):** Verifies unified `0.800 m` standoff defaults, 3-face orthogonal planning on `08_multisided_housing` (`+Z`, `-X`, `+Y`), `90°` turret swept-arc/QBH wrap gates, Tier-1 wide-glare RGB infill with `<= 60 mm/s` speed cap, and Tier-2 Known-FK 2-pose RGB stereo ZNCC metric triangulation.
 
 ---
 
-## Detailed Documentation
+## Detailed Documentation & Educational Decks
 
+* **[Camera-to-IK Computational Pipeline — Interactive HTML Deck](docs/LaserBot_Computational_Pipeline_Camera_to_IK.html)** *(Intro-to-Robotics approachable walkthrough with live pinhole, 2R IK branch, 800 mm focus, and Viterbi trellis simulators)*
+* **[Camera-to-IK Computational Pipeline — 12-Slide PowerPoint (`.pptx`)](docs/LaserBot_Computational_Pipeline_Camera_to_IK.pptx)** *(Widescreen `16:9` deck with chalkboard speaker notes)*
 * **[Architecture, RelFar `CN6`/`CN8` Wiring & Safety Specification](docs/ARCHITECTURE_AND_SAFETY.md)**
 * **[Revopoint MIRACO Headless UVC Protocol & Daylight/Low-Light Vision Guide](docs/MIRACO_UVC_AND_VISION_MODES.md)**
 * **[Ubuntu 24.04 LTS + ROS 2 Jazzy VMware Setup & Open-Source Integration](docs/UBUNTU_ROS2_VM_SETUP.md)**
